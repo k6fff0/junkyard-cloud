@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""jc-audit: a read-only security check of this server. It changes nothing.
+
+    sudo jc-audit              everything, about a minute
+    sudo jc-audit --offline    without asking GitHub about published security holes
+
+It reads the real state (what sshd uses, what listens, what a container can really open a connection to), not
+the files that were meant to set it. Each line starts with:
+    OK        checked and fine
+    FAIL      fix it
+    WARN      probably fix it, or accept it knowingly
+    LOOK      only the owner can judge it (whose key is this?)
+    ACCEPTED  a FAIL or WARN the owner accepted in /etc/junkyard/audit.accept:   part of the line | why
+
+Exit code 1 when a FAIL is left.
+"""
+import concurrent.futures
+import glob
+import ipaddress
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import urllib.request
+
+ROOT = os.environ.get("JC_ROOT", "/opt/junkyard")
+ETC = os.environ.get("JC_ETC", "/etc/junkyard")
+ALLOW = os.environ.get("JC_GUARD_ALLOW", ETC + "/guard.allow")
+CHAINS = os.environ.get("JC_GUARD_CHAINS", "JC-GUARD JC-GUARD-HOST").split()
+GUARD_UNIT = os.environ.get("JC_GUARD_UNIT", "jc-guard")
+DATABASES = re.compile(r"(^|/)(postgres|mysql|mariadb|mongo|redis|valkey|meilisearch)(:|@|$)")
+WIDE = {"/", "/etc", "/home", "/mnt", "/mnt/storage", "/opt", "/root", "/srv", "/srv/storage", "/var", "/var/lib/docker"}
+SECRET_FILES = re.compile(r"(^\.env|\.env|\.key|\.pem|secrets.*\.json|accounts\.json|authorized_keys)$")
+# images whose labels do not say where their code lives
+SOURCES = {"n8nio/n8n": "n8n-io/n8n", "vaultwarden/server": "dani-garcia/vaultwarden",
+           "louislam/uptime-kuma": "louislam/uptime-kuma", "jellyfin/jellyfin": "jellyfin/jellyfin"}
+
+SEVERITY = ["critical", "high", "medium", "low"]
+
+findings = []
+
+
+def say(level, text):
+    findings.append((level, text))
+
+
+def run(args, timeout=60):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+# ---------------------------------------------------------------- pure helpers (tested in test_audit.py)
+def version(text):
+    """v3.4.3, 2.5.13-slim, gows-2026.9.2 -> a tuple of numbers; None when there is no version in it."""
+    m = re.search(r"\d+(?:\.\d+)+", text or "")
+    return tuple(int(n) for n in m.group().split(".")) if m else None
+
+
+def running_version(tag, label):
+    """The tag, unless the image says something else about itself (an image built on top of another keeps the
+    base's label, and "stable" says nothing)."""
+    tag, label = version(tag), version(label)
+    return tag if not label or (tag and tag[:len(label)] == label) else label
+
+
+def at_least(a, b):
+    size = max(len(a), len(b))
+    return a + (0,) * (size - len(a)) >= b + (0,) * (size - len(b))
+
+
+def already_fixed(running, patched):
+    """Projects fix several release lines at once ("1.123.112, 2.50.19, 3.8.1"): the closest line decides."""
+    fixes = [tuple(int(n) for n in v.split(".")) for v in re.findall(r"\d+(?:\.\d+)+", patched or "")]
+    if not fixes:
+        return False
+
+    def shared(fix):
+        return next((i for i, (a, b) in enumerate(zip(fix, running)) if a != b), min(len(fix), len(running)))
+
+    line = max(shared(fix) for fix in fixes)
+    return at_least(running, max(fix for fix in fixes if shared(fix) == line))
+
+
+def affected(running, wanted):
+    """Is the running version inside an advisory's range? True, False, or None when the range cannot be read."""
+    results = []
+    for part in (wanted or "").split("||"):
+        found = re.findall(r"(>=|<=|<|>|=)?\s*v?(\d+(?:\.\d+)*)", part)
+        if not found or (len(found) > 1 and any(not op for op, _ in found)):
+            return None
+        ok = True
+        for op, number in found:
+            limit = tuple(int(n) for n in number.split("."))
+            up, down = at_least(running, limit), at_least(limit, running)
+            ok = ok and {">=": up, "<=": down, "<": not up, ">": not down}.get(op, up and down)
+        results.append(ok)
+    return any(results)
+
+
+def allow_rules(text):
+    """guard.allow -> [(network, address, {ports})]"""
+    rules = []
+    for line in text.splitlines():
+        parts = [p.strip() for p in line.split("#")[0].split("|")]
+        if len(parts) >= 3:
+            rules.append((ipaddress.ip_network(parts[0], strict=False), parts[1], {int(p) for p in parts[2].split(",")}))
+    return rules
+
+
+def allowed(rules, sources, address, port):
+    return any(address == dst and port in ports and any(ipaddress.ip_address(s) in net for s in sources)
+               for net, dst, ports in rules)
+
+
+def open_to_others(path):
+    """Can any local user read this file? Every folder above it must let them through."""
+    if not os.stat(path).st_mode & stat.S_IROTH:
+        return False
+    folder = os.path.dirname(os.path.abspath(path))
+    while True:
+        if not os.stat(folder).st_mode & stat.S_IXOTH:
+            return False
+        if folder == os.path.dirname(folder):
+            return True
+        folder = os.path.dirname(folder)
+
+
+def accept(found, text):
+    """Findings the owner accepted keep their place in the report, with the reason."""
+    notes = [[p.strip() for p in line.split("|", 1)] for line in text.splitlines() if "|" in line and line[0] != "#"]
+    out = []
+    for level, line in found:
+        why = next((why for part, why in notes if part and part in line), None)
+        out.append(("ACCEPTED", "%s (%s)" % (line, why)) if why and level in ("FAIL", "WARN") else (level, line))
+    return out
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+# ---------------------------------------------------------------- the server
+def check_ssh():
+    live = dict(line.split(None, 1) for line in run(["sshd", "-T"]).lower().splitlines() if " " in line)
+    if not live:
+        return say("FAIL", "ssh: sshd -T gave nothing (run as root?)")
+    for key, good in (("passwordauthentication", {"no"}), ("kbdinteractiveauthentication", {"no"}),
+                      ("permitrootlogin", {"no", "prohibit-password", "without-password", "forced-commands-only"})):
+        value = live.get(key, "?")
+        say("OK" if value in good else "FAIL", "ssh: %s is %s" % (key, value))
+    for path in ["/etc/ssh/sshd_config"] + sorted(glob.glob("/etc/ssh/sshd_config.d/*.conf")):
+        match = ""
+        for line in read(path).splitlines():
+            words = line.split()
+            if words[:1] and words[0].lower() == "match":
+                match = line.strip()
+            elif match and [w.lower() for w in words[:2]] == ["passwordauthentication", "yes"]:
+                say("WARN", "ssh: passwords are on again for '%s' in %s" % (match, path))
+
+
+def check_accounts():
+    for home in ["/root"] + sorted(glob.glob("/home/*")):
+        for line in read(home + "/.ssh/authorized_keys").splitlines():
+            m = re.match(r"\s*(?P<options>\S.*?\s)??(?P<type>(ssh|ecdsa|sk)-\S+)\s+\S+\s*(?P<name>.*)$", line)
+            if m and not line.lstrip().startswith("#"):
+                limit = "one command only" if "command=" in (m["options"] or "") else "full login"
+                say("LOOK", "key: %s can log in to %s (%s): is it the owner's?" % (m["name"] or "no name", home, limit))
+    for path in ["/etc/sudoers"] + sorted(glob.glob("/etc/sudoers.d/*")):
+        for line in read(path).splitlines():
+            if "NOPASSWD" in line and re.search(r"\bSETENV\b", line) and not line.lstrip().startswith("#"):
+                say("FAIL", "sudo: SETENV with NOPASSWD in %s lets the caller choose what root loads" % path)
+
+
+def check_files():
+    bad = []
+    for top in (ETC, ROOT):
+        for folder, folders, files in os.walk(top):
+            if folder.count("/") - top.count("/") >= 3:
+                folders[:] = []
+            folders[:] = [d for d in folders if d not in ("node_modules", ".git", "src")]
+            for name in files:
+                path = os.path.join(folder, name)
+                if SECRET_FILES.search(name) and not name.endswith(".example") and not os.path.islink(path) and open_to_others(path):
+                    bad.append(path)
+    for path in bad:
+        say("FAIL", "files: every local user can read %s" % path)
+    if not bad:
+        say("OK", "files: no secret file is readable by other local users")
+
+
+def check_system():
+    say(*(("OK", "ufw is active") if "Status: active" in run(["ufw", "status"]) else ("FAIL", "ufw is not active")))
+    for unit in ("docker", "cloudflared", GUARD_UNIT, "unattended-upgrades"):
+        state = [run(["systemctl", verb, unit]).strip() or "unknown" for verb in ("is-active", "is-enabled")]
+        good = state == ["active", "enabled"]
+        say("OK" if good else "FAIL", "service: %s is %s" % (unit, " and ".join(state)))
+    for bridge in ("docker0", "br-+"):
+        for chain, target in zip(("DOCKER-USER", "INPUT"), CHAINS):
+            there = subprocess.run(["iptables", "-C", chain, "-i", bridge, "-j", target], capture_output=True).returncode == 0
+            if not there:
+                say("FAIL", "guard: %s does not send %s to %s" % (chain, bridge, target))
+    waiting = [line.split()[1] for line in run(["apt-get", "-s", "upgrade"]).splitlines()
+               if line.startswith("Inst ") and "security" in line.lower()]
+    say("WARN" if waiting else "OK", "updates: %d security updates waiting %s" % (len(waiting), " ".join(waiting[:8])))
+    if os.path.exists("/var/run/reboot-required"):
+        say("WARN", "updates: the server needs a reboot to finish an update")
+
+
+# ---------------------------------------------------------------- containers
+class Container:
+    def __init__(self, data):
+        self.name = data["Name"].lstrip("/")
+        self.image = data["Config"]["Image"]
+        self.labels = data["Config"].get("Labels") or {}
+        self.project = self.labels.get("com.docker.compose.project", self.name)
+        self.pid = data["State"]["Pid"]
+        self.host = data["HostConfig"]
+        self.mounts = data["Mounts"]
+        nets = data["NetworkSettings"]["Networks"]
+        self.addresses = {n: v["IPAddress"] for n, v in nets.items() if v.get("IPAddress")}
+        self.own_network = self.host["NetworkMode"] != "host" and bool(self.addresses)
+
+    def inside(self, args, timeout=60):
+        return run(["nsenter", "-t", str(self.pid), "-n"] + args, timeout)
+
+
+def built_here(all_containers):
+    """Names of the containers whose compose file builds their image: they have no public version to compare."""
+    def services(files):
+        out = run(["docker", "compose"] + [a for f in files.split(",") for a in ("-f", f)] + ["config", "--format", "json"])
+        try:
+            return files, {name for name, service in json.loads(out)["services"].items() if "build" in service}
+        except (ValueError, KeyError):
+            return files, set()
+
+    label = "com.docker.compose.project.config_files"
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        built = dict(pool.map(services, {c.labels[label] for c in all_containers if label in c.labels}))
+    return {c.name for c in all_containers if c.labels.get("com.docker.compose.service") in built.get(c.labels.get(label), ())}
+
+
+def containers():
+    ids = run(["docker", "ps", "-q"]).split()
+    return [Container(c) for c in json.loads(run(["docker", "inspect"] + ids))] if ids else []
+
+
+def check_containers(all_containers, local):
+    for c in all_containers:
+        if c.host["Privileged"] or c.host.get("PidMode") == "host":
+            say("FAIL", "container: %s has full power over the server (privileged or pid: host)" % c.name)
+        for m in c.mounts:
+            source = (m.get("Source") or "").rstrip("/") or "/"
+            if source.endswith("docker.sock"):
+                say("FAIL", "container: %s holds docker.sock, which is root on the server" % c.name)
+            elif m["Type"] == "bind" and source in WIDE:
+                say("WARN", "container: %s sees all of %s; mount only the folder it needs" % (c.name, source))
+        for port, binds in (c.host.get("PortBindings") or {}).items():
+            for b in binds or []:
+                if b.get("HostIp", "") in ("", "0.0.0.0", "::"):
+                    say("FAIL", "port: %s publishes %s on every address; ufw does not stop Docker" % (c.name, b["HostPort"]))
+        tag = c.image.split("@")[0].rsplit("/", 1)[-1].partition(":")[2]
+        if "@" not in c.image and tag in ("", "latest", "stable") and c.name not in local:
+            say("WARN", "version: %s runs %s; pin a version" % (c.name, c.image))
+        if DATABASES.search(c.image):
+            near = sorted({o.name for o in all_containers if o.project != c.project and set(o.addresses) & set(c.addresses)})
+            if near:
+                say("WARN", "database: %s shares a network with %s" % (c.name, ", ".join(near)))
+
+
+def listeners(text):
+    """ss -ltnH -> {(address, port)} without the ones only the machine itself can open"""
+    out = set()
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4:
+            address, _, port = parts[3].rpartition(":")
+            address = address.strip("[]").split("%")[0]
+            if port.isdigit() and not address.startswith("127.") and address != "::1":
+                out.add((address, int(port)))
+    return out
+
+
+PROBE = """
+import concurrent.futures, json, socket, sys
+def probe(t):
+    s = socket.socket(); s.settimeout(1.5)
+    try: s.connect((t[0], t[1])); return t
+    except OSError: return None
+    finally: s.close()
+with concurrent.futures.ThreadPoolExecutor(64) as pool:
+    print(json.dumps([t for t in pool.map(probe, json.loads(sys.argv[1])) if t]))
+"""
+
+
+def check_isolation(all_containers):
+    """From inside every container's network, try to open everything that listens anywhere."""
+    route = run(["ip", "-4", "route", "show", "default"]).split()
+    router = route[2] if route[:2] == ["default", "via"] else None
+    lan = re.search(r"src (\S+)", run(["ip", "-4", "route", "get", router or "1.1.1.1"]))
+    docker0 = re.search(r"inet ([\d.]+)", run(["ip", "-4", "addr", "show", "docker0"]))
+    home = [m.group(1) for m in (docker0, lan) if m]
+    names = {}
+    for c in all_containers:
+        if c.own_network:
+            for _, port in listeners(c.inside(["ss", "-ltnH"])):
+                for address in c.addresses.values():
+                    names[(address, port)] = c
+    for _, port in listeners(run(["ss", "-ltnH"])):
+        for address in home:
+            names[(address, port)] = None
+    for port in (22, 23, 53, 80, 443, 8080, 8291) if router else ():
+        names[(router, port)] = None
+    rules = allow_rules(read(ALLOW)) + isolate_rules()
+    targets = json.dumps(list(names))
+
+    def judge(c):
+        reached = json.loads(c.inside([sys.executable, "-c", PROBE, targets]) or "null")
+        if reached is None:
+            return c, None
+        return c, [(a, p) for a, p in map(tuple, reached)
+                   if not (names[(a, p)] and set(names[(a, p)].addresses) & set(c.addresses))
+                   and not allowed(rules, c.addresses.values(), a, p)]
+
+    inside = [c for c in all_containers if c.own_network]
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(judge, inside))
+    clean = 0
+    for c, extra in results:
+        if extra is None:
+            say("FAIL", "isolation: could not test from inside %s" % c.name)
+        elif extra:
+            what = ["%s:%d%s" % (a, p, " (%s)" % names[(a, p)].name if names[(a, p)] else "") for a, p in sorted(extra)]
+            say("FAIL", "isolation: %s can reach %s" % (c.name, ", ".join(what[:6]) + (" and %d more" % (len(what) - 6) if len(what) > 6 else "")))
+        else:
+            clean += 1
+    say("OK", "isolation: %d of %d containers reach only their network, the internet and the listed connections (%d targets tried)"
+        % (clean, len(inside), len(names)))
+
+
+def isolate_rules():
+    """The exceptions in /etc/junkyard/isolate/*.conf, which jc-guard honours too"""
+    lines = []
+    for path in glob.glob(ETC + "/isolate/*.conf"):
+        conf = dict(re.findall(r'^([A-Z_]+)="?([^"\n#]*)"?', read(path), re.M))
+        for rule in conf.get("ALLOW_HOST", "").split():
+            source, port = rule.rsplit(":", 1)
+            lines.append("%s|%s|%s" % (conf.get("SUBNET", "") if source == "any" else source, conf.get("GATEWAY", ""), port))
+    return allow_rules("\n".join(lines))
+
+
+# ---------------------------------------------------------------- published security holes
+def github(path):
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "jc-audit"}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request("https://api.github.com/repos/" + path, headers=headers), timeout=20) as r:
+        return json.load(r)
+
+
+def check_versions(all_containers, local):
+    """Only the public names of the projects are sent to GitHub, nothing about this server."""
+    images = {}
+    for c in all_containers:
+        if c.name in local:
+            continue
+        name, _, tag = c.image.split("@")[0].replace("docker.io/", "").partition(":")
+        source = re.match(r"https://github\.com/([^/]+/[^/#.]+)", c.labels.get("org.opencontainers.image.source", ""))
+        repo = SOURCES.get(name, source and source.group(1))
+        running = running_version(tag, c.labels.get("org.opencontainers.image.version"))
+        if repo and running:
+            images[(repo, running)] = c.image.split("@")[0]
+
+    def ask(repo):
+        try:
+            return repo, github(repo + "/security-advisories?state=published&per_page=100")
+        except (OSError, ValueError) as e:
+            return repo, e
+
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        answers = dict(pool.map(ask, sorted({repo for repo, _ in images})))
+    for (repo, running), image in sorted(images.items()):
+        answer = answers[repo]
+        if isinstance(answer, Exception):
+            say("WARN", "holes: not checked: %s (%s)" % (image, answer))
+            continue
+        hit, unclear, urgent = [], [], False
+        for advisory in answer:
+            parts = advisory.get("vulnerabilities") or [{}]
+            fixed = ", ".join(sorted({(v.get("patched_versions") or "").strip() for v in parts} - {""}))
+            if already_fixed(running, fixed):
+                continue
+            state = [affected(running, v.get("vulnerable_version_range")) for v in parts]
+            severity = advisory.get("severity") or "?"
+            if any(state):
+                hit.append((SEVERITY.index(severity) if severity in SEVERITY else len(SEVERITY),
+                            "%s %s %s" % (severity, advisory["ghsa_id"], "(fixed in %s)" % fixed if fixed else "(no fix listed)")))
+                urgent = urgent or bool(fixed) and severity in SEVERITY[:2]
+            elif None in state:
+                unclear.append(advisory["ghsa_id"])
+        if hit:
+            say("FAIL" if urgent else "WARN", "holes: %s has %d published: %s" % (image, len(hit), "; ".join(t for _, t in sorted(hit)[:4])))
+        else:
+            say("OK", "holes: none published for %s" % image)
+        if unclear:
+            say("LOOK", "holes: read these yourself, their version range is not clear: %s %s" % (image, " ".join(unclear[:5])))
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("jc-audit: run it with sudo")
+    everything = containers()
+    local = built_here(everything)
+    check_ssh()
+    check_accounts()
+    check_files()
+    check_system()
+    check_containers(everything, local)
+    check_isolation(everything)
+    if "--offline" not in sys.argv[1:]:
+        check_versions(everything, local)
+    report = accept(findings, read(ETC + "/audit.accept"))
+    for level in ("FAIL", "WARN", "LOOK", "ACCEPTED", "OK"):
+        for found, text in report:
+            if found == level:
+                print("%-8s  %s" % (level, text))
+    count = {level: sum(1 for found, _ in report if found == level) for level in ("FAIL", "WARN", "LOOK")}
+    print("\n%(FAIL)d to fix, %(WARN)d to think about, %(LOOK)d for the owner to look at" % count)
+    sys.exit(1 if count["FAIL"] else 0)
+
+
+if __name__ == "__main__":
+    main()

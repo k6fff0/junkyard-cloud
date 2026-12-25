@@ -1,0 +1,106 @@
+#!/bin/sh
+# jc-guard: default deny between containers and everything private.
+#
+# Any container on any Docker bridge (docker0 or br-*), today's and tomorrow's, may use the public internet
+# and talk to its own network. It may NOT open connections to:
+#   - the server itself (SSH, a service on the host network)
+#   - ports that other containers publish on 172.17.0.1 (that would skip Cloudflare Access)
+#   - the home network, the router, VPNs
+# unless the connection is listed in /etc/junkyard/guard.allow, or is an exception (ALLOW_HOST) in a
+# /etc/junkyard/isolate/*.conf file. One general exception: docker0 may ask a DNS server on the home network,
+# because the default bridge ("docker build", one-off "docker run") has no DNS of its own.
+#
+# guard.allow, one connection per line:   from | address it dials | tcp ports | why
+#   172.30.100.10|172.17.0.1|22|n8n: jc-ops over SSH
+# "from" is a fixed container address or a whole subnet: an address Docker picks changes after a restart.
+#
+# Refused tries are logged:  journalctl -k -g JC-DENY
+# Everything is checked first and loaded in one step: a bad line changes nothing and the old rules stay.
+# Run by jc-guard.service after Docker starts. After editing guard.allow:  systemctl restart jc-guard
+set -eu
+
+ALLOW=${JC_GUARD_ALLOW:-/etc/junkyard/guard.allow}
+ISOLATE=${JC_ISOLATE_DIR:-/etc/junkyard/isolate}
+BRIDGES=${JC_BRIDGES:-/sys/class/net}
+PRIVATE="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24
+192.168.0.0/16 198.18.0.0/15 224.0.0.0/3"
+
+fail() { echo "jc-guard: $*" >&2; exit 1; }
+
+[ -r "$ALLOW" ] || fail "missing $ALLOW (copy guard.allow.example)"
+iptables -n -L DOCKER-USER >/dev/null 2>&1 || fail "Docker's DOCKER-USER chain is missing: start Docker first"
+
+connections() {
+  sed -e 's/#.*//' -e 's/[[:space:]]*|[[:space:]]*/|/g' -e 's/^[[:space:]]*//' -e '/^$/d' "$ALLOW"
+  echo
+  for f in "$ISOLATE"/*.conf; do
+    [ -r "$f" ] || continue
+    ( SUBNET='' GATEWAY='' ALLOW_HOST=''
+      . "$f"
+      for rule in $ALLOW_HOST; do
+        src=${rule%:*}
+        [ "$src" != any ] || src=$SUBNET
+        echo "$src|$GATEWAY|${rule##*:}|$(basename "$f")"
+      done )
+  done
+}
+
+IP='([0-9]{1,3}\.){3}[0-9]{1,3}'
+fwd='' host='' count=0
+LIST=$(connections)
+while IFS='|' read -r src dst ports why; do
+  [ -n "$src$dst$ports$why" ] || continue
+  line="'$src|$dst|$ports|$why'"
+  echo "$src" | grep -Eq "^$IP(/[0-9]{1,2})?\$" || fail "$line: 'from' must be an address or a subnet"
+  echo "$dst" | grep -Eq "^$IP\$" || fail "$line: the second field must be one address"
+  echo "$ports" | grep -Eq '^[0-9]{1,5}(,[0-9]{1,5}){0,14}$' || fail "$line: ports must look like 22 or 80,443 (15 at most)"
+  [ -n "$why" ] || fail "$line: say why, so the next person can judge it"
+  # a port another container publishes: Docker has already changed the target, so match what was dialled
+  for p in $(echo "$ports" | tr ',' ' '); do
+    fwd="$fwd-A JC-GUARD -s $src -p tcp -m conntrack --ctorigdst $dst --ctorigdstport $p -j RETURN
+"
+  done
+  # something that listens on the server itself (ufw still has its say after this)
+  host="$host-A JC-GUARD-HOST -s $src -d $dst -p tcp -m multiport --dports $ports -j RETURN
+"
+  count=$((count + 1))
+done <<LIST_END
+$LIST
+LIST_END
+
+for net in $PRIVATE; do
+  fwd="$fwd-A JC-GUARD -d $net -j JC-GUARD-DROP
+"
+done
+
+# containers of one network always reach each other (the firewall sees them only when br_netfilter is loaded)
+same=''
+for b in "$BRIDGES"/docker0/bridge "$BRIDGES"/br-*/bridge; do
+  [ -d "$b" ] || continue
+  name=$(basename "$(dirname "$b")")
+  same="$same-A JC-GUARD -i $name -o $name -j RETURN
+"
+done
+
+iptables-restore --noflush <<RULES
+*filter
+:JC-GUARD-DROP - [0:0]
+:JC-GUARD - [0:0]
+:JC-GUARD-HOST - [0:0]
+-A JC-GUARD-DROP -m limit --limit 10/min --limit-burst 20 -j LOG --log-prefix "JC-DENY " --log-level 6
+-A JC-GUARD-DROP -j DROP
+-A JC-GUARD -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+-A JC-GUARD -i docker0 -p udp --dport 53 -j RETURN
+-A JC-GUARD -i docker0 -p tcp --dport 53 -j RETURN
+${same}${fwd}-A JC-GUARD -j RETURN
+-A JC-GUARD-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+${host}-A JC-GUARD-HOST -j JC-GUARD-DROP
+COMMIT
+RULES
+
+# first in both chains: some Docker versions end DOCKER-USER with a RETURN, and a rule after it is never read
+for i in docker0 br-+; do
+  iptables -C DOCKER-USER -i "$i" -j JC-GUARD 2>/dev/null || iptables -I DOCKER-USER -i "$i" -j JC-GUARD
+  iptables -C INPUT -i "$i" -j JC-GUARD-HOST 2>/dev/null || iptables -I INPUT -i "$i" -j JC-GUARD-HOST
+done
+echo "jc-guard: containers reach the internet and their own network, plus $count listed connections"

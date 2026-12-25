@@ -1,0 +1,12 @@
+[Unit]
+Description=Junkyard Cloud: default deny between containers, the server and the home network
+After=docker.service ufw.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/jc-guard
+
+[Install]
+WantedBy=multi-user.target docker.service

@@ -1,0 +1,6 @@
+# Connections containers may open besides the internet and their own network.
+# from | address it dials | tcp ports | why
+# Keep only the lines of what is installed, then: systemctl restart jc-guard
+172.30.100.10|172.17.0.1|22|n8n: jc-ops over SSH (one forced command)
+172.30.100.10|172.17.0.1|3010,8103,8787|n8n: saved links, downloads bridge, web tool
+172.30.116.10|172.17.0.1|3010,5678,8010,8096|dashboard: status dots
