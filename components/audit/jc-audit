@@ -386,10 +386,11 @@ def check_versions(all_containers, local):
 
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         answers = dict(pool.map(ask, sorted({repo for repo, _ in images})))
+    missed = {}
     for (repo, running), image in sorted(images.items()):
         answer = answers[repo]
         if isinstance(answer, Exception):
-            say("WARN", "holes: not checked: %s (%s)" % (image, answer))
+            missed.setdefault(str(answer), []).append(image)
             continue
         hit, unclear, urgent = [], [], False
         for advisory in answer:
@@ -411,6 +412,9 @@ def check_versions(all_containers, local):
             say("OK", "holes: none published for %s" % image)
         if unclear:
             say("LOOK", "holes: read these yourself, their version range is not clear: %s %s" % (image, " ".join(unclear[:5])))
+    for reason, names in missed.items():
+        wait = "; run again in an hour, or set GITHUB_TOKEN" if "rate limit" in reason else ""
+        say("WARN", "holes: %d images not checked (%s%s): %s" % (len(names), reason, wait, ", ".join(names)))
 
 
 def main():
