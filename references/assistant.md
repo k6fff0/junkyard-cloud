@@ -8,10 +8,10 @@ below and acts only through fixed tools. Read this whole file before starting.
 
 | Piece | Template / code | Network | Reached at |
 |---|---|---|---|
-| n8n + Postgres (n8n's database and the assistant's own) | `templates/compose/assistant` | assistant | `http://n8n:5678`, `127.0.0.1:5678`, `172.17.0.1:5678` |
+| n8n + Postgres (n8n's database and the assistant's own) | `templates/compose/assistant` | n8n: assistant, n8n-db, n8n-public; Postgres: n8n-db only | `http://n8n:5678`, `127.0.0.1:5678`, `172.17.0.1:5678` |
 | WAHA (WhatsApp) | same compose | assistant | `http://waha:3000` (never public) |
 | filebridge (chat files, archive, file tools) | `components/filebridge`, same compose | assistant | `http://filebridge:8790` |
-| voice bridge (calls) | `components/voice-bridge`, `templates/compose/voice` | assistant | `voice.DOMAIN` (public, path secret) |
+| voice bridge (calls) | `components/voice-bridge`, `templates/compose/voice` | voice, n8n-public | `voice.DOMAIN` (public, path secret) |
 | web tool + SearXNG | `components/webtool`, `templates/compose/webtool` | webtool (isolated) | `http://172.17.0.1:8787` |
 | mail watcher | `components/mailwatch`, `templates/compose/mailwatch` | mailwatch (isolated) | posts to n8n |
 | downloads bridge | `components/dlbridge`, `templates/compose/downloads` | downloads (isolated) | `http://172.17.0.1:8103` |
@@ -35,7 +35,8 @@ below and acts only through fixed tools. Read this whole file before starting.
    sudo python3 /opt/junkyard/src/installer/jc_n8n.py bootstrap --email <owner email> \
      --secrets /etc/junkyard/secrets.json --out /etc/junkyard/n8n-api-key
    ```
-   Give the owner the n8n login (email + `n8n_owner_password`) for their password manager.
+   Give the owner the n8n login (email + `n8n_owner_password`) for their password manager, and ask them to turn on
+   two-factor login (n8n → Settings → Personal): n8n holds every key of the assistant, and only they can do this.
 
 ## 2. WhatsApp (WAHA, the second number)
 
@@ -67,15 +68,16 @@ sudo install -m 755 /opt/junkyard/src/components/ops/jc-ops /usr/local/sbin/
 sudo install -m 600 /opt/junkyard/src/components/ops/ops.example.json /etc/junkyard/ops.json   # edit it
 sudo install -m 644 /opt/junkyard/src/components/ops/jc-ops.cron /etc/cron.d/jc-ops
 sudo ssh-keygen -q -t ed25519 -N '' -C n8n-jc-ops -f /root/n8n-jc-ops
-echo "restrict,from=\"172.16.0.0/12\",command=\"/usr/local/sbin/jc-ops ssh\" $(cat /root/n8n-jc-ops.pub)" | sudo tee -a /root/.ssh/authorized_keys
+echo "restrict,from=\"172.30.100.10\",command=\"/usr/local/sbin/jc-ops ssh\" $(cat /root/n8n-jc-ops.pub)" | sudo tee -a /root/.ssh/authorized_keys
 ```
 
 Put the private key in the secrets file (`ssh_ops_private_key`), then delete `/root/n8n-jc-ops` and its `.pub`.
 `ops.json`: `restartable` (never n8n or a database), `disks`, `status_files` (the backup JSON files),
-`default_channels`, `lang`. Check it the way n8n will use it, from a container (before deleting the key file):
+`default_channels`, `lang`. Check it the way n8n will use it, from n8n's own network address (before deleting the key
+file; the key and the guard accept no other):
 
 ```
-sudo docker run --rm -v /root/n8n-jc-ops:/k:ro alpine:3.22 sh -c 'apk add -q openssh-client &&
+sudo docker run --rm --network container:n8n -v /root/n8n-jc-ops:/k:ro alpine:3.22 sh -c 'apk add -q openssh-client &&
   ssh -i /k -o StrictHostKeyChecking=no root@172.17.0.1 status; ssh -i /k -o StrictHostKeyChecking=no root@172.17.0.1 "cat /etc/shadow"'
 ```
 

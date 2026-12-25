@@ -11,11 +11,13 @@ services:
       - "127.0.0.1:3001:3000"
     environment:
       HOMEPAGE_ALLOWED_HOSTS: home.${DOMAIN},127.0.0.1:3001,localhost:3001
+    networks:
+      default: {ipv4_address: 172.30.116.10}   # fixed: guard.allow lets this address read the status dots
     volumes:
       - ./config:/app/config
-      - /mnt/storage:/mnt/storage:ro      # only to show the big disk's free space
+      - ${DISK_SIZE_DIR}:/mnt/storage:ro   # an EMPTY folder on the big disk: enough to read its free space, and no file is seen
   status:
-    image: nginxinc/nginx-unprivileged:1.27-alpine
+    image: nginxinc/nginx-unprivileged:1.30-alpine
     container_name: homepage-status
     restart: unless-stopped
     volumes:
@@ -25,3 +27,8 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 32m
+networks:
+  default:
+    name: homepage
+    driver_opts: {com.docker.network.bridge.name: br-homepage}
+    ipam: {config: [{subnet: 172.30.116.0/24}]}

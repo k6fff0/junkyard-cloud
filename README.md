@@ -58,7 +58,8 @@ junk. This repository is that server's code and know-how, generalized and tested
 |---|---|
 | Ubuntu Server, hardened | SSH keys only, firewall, automatic security updates. Every SSH or firewall change has an automatic undo timer, so you are never locked out. |
 | Cloudflare Tunnel + Access | Every service on `name.your-domain.com`, reached through one outgoing tunnel. No open ports, no public IP needed. A login code sent to your email in front of every page. |
-| Isolation | Services that open links from the internet (downloads, link reader, web search) live on networks that can reach the internet and nothing in your home. |
+| Isolation | A container can reach the internet and its own network, and nothing else: not your home network, not the server, not the other services. The few connections that are needed are listed in one file, each with its reason. |
+| Security check | One command looks at the server as it really is: who can log in, what every container can really reach, which versions have published security holes. It changes nothing. |
 | Backups | Every database and setting every night (3 days kept), a full image of the system disk every 3 days, and an encrypted off-site copy on Cloudflare R2. A message to you when any of them fails. |
 | Monitoring + dashboard | Uptime Kuma checks every service and messages you (or calls you) when one goes down. One dashboard page with every service and the backup status. |
 
@@ -107,6 +108,11 @@ checks, one for voice notes, one for calls, one for search by meaning). Change a
   two-factor login.
 - Docker never publishes on all addresses (it bypasses the firewall): only on `127.0.0.1` for the tunnel, or on
   the Docker bridge for other containers.
+- Containers do not trust each other. Every connection between them, to the server or to your home network is
+  refused and logged unless it is listed (`jc-guard`). Databases, and the tools that open documents from strangers,
+  have no internet at all.
+- `jc-audit` proves it: from inside every container it tries to reach everything else, and it compares the exact
+  versions you run with the security holes published on GitHub. Your agent runs it after every change.
 - Secrets are generated on the server, kept in one file readable by root only, never printed and never
   committed. The repository has a pre-commit check that refuses keys.
 - The assistant can run exactly one command on the server, through an SSH key that is limited to that command
@@ -197,6 +203,7 @@ Ask your agent; it follows [`references/maintenance.md`](references/maintenance.
 - *"Update my Junkyard server"*: pulls the new version of this repository on the server
   (`/opt/junkyard/src`), tells you what changed, and applies only that (the assistant's workflows, a rebuilt
   component, a script).
+- *"Check the security of my Junkyard server"*: the read-only check, then the fixes, explained in plain words.
 - *"Update Immich to the latest version"*: one service at a time, after reading its release notes and taking a
   fresh backup, with a way back if it fails. Nothing is ever updated automatically except Ubuntu's security
   updates.
@@ -245,7 +252,8 @@ Every service on the menu is free and open source.
 ## What has been tested
 
 - Every component has its own tests: the file bridge (52), downloads (18), web tool (12), mail watcher (9),
-  server actions (13), the voice bridge (7, with a simulated call), network isolation (19 checks) and the backup
+  server actions (13), the voice bridge (7, with a simulated call), the container firewall (33 checks, with real
+  connections), the security check (10, and 11 checks against real containers), network isolation (19 checks) and the backup
   scripts (22 checks, with real Postgres and MariaDB, in Docker-in-Docker).
 - The assistant's installer runs end to end against a real n8n with a simulated WhatsApp and OpenAI
   (23 scenarios), and its archive setup against a real Paperless-ngx (11 checks).
@@ -269,7 +277,9 @@ components/              code written for this server, each with tests and a REA
   mailwatch/             inbox watcher (IMAP IDLE)
   voice-bridge/          live phone calls (Twilio + OpenAI Realtime)
   ops/                   jc-ops: the only actions the assistant may run on the server
-  isolate/               jc-isolate: network isolation per Docker network
+  guard/                 jc-guard: default deny between containers, the server and the home network
+  isolate/               jc-isolate: a second lock on the networks that open links from strangers
+  audit/                 jc-audit: the read-only security check
   backup/                jc-backup, jc-snapshot, jc-offsite, jc-notify
 workflows/               the assistant's n8n workflows (templates), prompts, messages, database schema
 installer/               jc_n8n.py: installs the assistant into n8n; its tests
@@ -281,7 +291,8 @@ tools/                   setup scripts (Uptime Kuma, Karakeep) and the repositor
 Issues and pull requests are welcome: a service for the menu, a language for the assistant's messages
 (`workflows/locales/`), a lesson learned on your own server.
 
-- Keep versions pinned, and keep every port on `127.0.0.1` or the Docker bridge.
+- Keep versions pinned, and keep every port on `127.0.0.1` or the Docker bridge. A new service has its own network
+  with a fixed subnet, its database an internal one, and a line in `guard.allow.example` if it needs one.
 - Add or update the tests of what you change, and run them.
 - Install the secret check once: `sh tools/install-hooks.sh`. It refuses commits that contain keys or tokens.
 - No personal data in examples: use `example.com` and made-up names.

@@ -3,7 +3,7 @@
 name: karakeep
 services:
   web:
-    image: ghcr.io/karakeep-app/karakeep:0.34.1
+    image: ghcr.io/karakeep-app/karakeep:0.36.0
     restart: unless-stopped
     volumes:
       - ./data:/data
@@ -18,7 +18,7 @@ services:
     mem_limit: 1536m
     networks: [karakeep]
   chrome:
-    image: ghcr.io/karakeep-app/karakeep-chrome:156.0.8078.47-r1
+    image: ghcr.io/karakeep-app/karakeep-chrome:159.0.8154.112-r1
     restart: unless-stopped
     init: true
     command:

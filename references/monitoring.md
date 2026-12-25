@@ -36,6 +36,8 @@ One page with every service, status dots where they can work, and the backup car
   no published port): Homepage's `customapi` widget reads `http://homepage-status:8080/<name>.json`, fields
   `status`, `finished`, `size`, `snapshots`. (Not `172.17.0.1`: from the container's own network that address
   goes to the host, where ufw drops it; every card showed an error that way.)
+- The free space of the big disk comes from an **empty** folder on it, mounted as `/mnt/storage`
+  (`DISK_SIZE_DIR`). Never mount the disk itself: the dashboard would be able to read every photo and document.
 - `settings.yaml`: title, the owner's language, `layout` with the groups Apps, Backups, Server health.
 - Never put a cards group with numbers inside the Apps group: on phones, Homepage makes a group that holds a
   number widget one column wide, and the whole Apps grid collapses (it happened).

@@ -103,6 +103,10 @@ Container names (for `restartable`, `REQUIRED_DBS`, monitors and `docker logs`);
 
 ## File browser (`filebrowser`)
 
+**Tell the owner first:** this project was archived on 2026-09-01 and has published security holes that nobody will
+fix. Behind Access, with a folder made for sharing (never the whole disk), the risk is theirs alone; if they do not
+need it, leave it out.
+
 - `files.DOMAIN` → `127.0.0.1:8080`, behind Access. Runs as a normal user, sees `FILES_ROOT` only (read and write
   to the folders the owner chooses; never `/` or `/etc`).
 - Before the first start, its folders must belong to that user (`PUID`, 1000 by default), or it stops at once:
@@ -118,7 +122,7 @@ Container names (for `restartable`, `REQUIRED_DBS`, monitors and `docker logs`);
 ## Staging for their projects (`staging`)
 
 - One folder per project under `/opt/junkyard/staging/<project>` with its own compose file and its own
-  network; the template shows the pattern: the app on `127.0.0.1:<port>`, a hostname `<project>.DOMAIN` behind
+  networks (the database on an internal one that only the app sees); the template shows the pattern: the app on `127.0.0.1:<port>`, a hostname `<project>.DOMAIN` behind
   Access (or public if they want to show a client, with the owner's yes), its database found by the nightly copy.
 - Deploys: the owner's CI or a `git pull && docker compose up -d --build` you write for them; no SSH from the
   internet is ever opened for this.

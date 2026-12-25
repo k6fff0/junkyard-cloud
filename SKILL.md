@@ -1,6 +1,6 @@
 ---
 name: junkyard-cloud
-description: Build a secure self-hosted home server (homelab) on an old PC, on the owner's own domain through Cloudflare Tunnel and Access, with nightly and off-site backups, monitoring, a dashboard, optional self-hosted services (photos, passwords, documents archive, media, downloads, saved links, smart home, file browser, staging for the owner's projects), and a personal AI assistant on WhatsApp or Telegram that saves documents, converts files, downloads videos, reminds and calls the owner. Use when someone wants a home server, homelab, self-hosted cloud, or a WhatsApp/Telegram assistant running on their own machine, or wants to add a service or the assistant to a server built with this skill, update it, or remove it.
+description: Build a secure self-hosted home server (homelab) on an old PC, on the owner's own domain through Cloudflare Tunnel and Access, with nightly and off-site backups, monitoring, a dashboard, optional self-hosted services (photos, passwords, documents archive, media, downloads, saved links, smart home, file browser, staging for the owner's projects), and a personal AI assistant on WhatsApp or Telegram that saves documents, converts files, downloads videos, reminds and calls the owner. Use when someone wants a home server, homelab, self-hosted cloud, or a WhatsApp/Telegram assistant running on their own machine, or wants to add a service or the assistant to a server built with this skill, check its security, update it, or remove it.
 ---
 
 # Junkyard Cloud
@@ -32,14 +32,18 @@ generalized and tested. Install it, configure it, and test it. Do not rewrite it
    behind Cloudflare Access, except the few whose apps cannot pass Access (listed in `references/services.md`,
    each with its own protection). Docker publishes ports on `127.0.0.1` (for the tunnel) or `172.17.0.1` (for
    other containers), never on all addresses: Docker bypasses `ufw`.
-4. **No default passwords, no secrets in chat or git.** Generate every secret (`openssl rand -hex 32`), keep
+4. **Containers trust nobody.** `jc-guard` denies every connection between containers, the server and the home network
+   that is not listed (`references/network.md`). Each service has its own network, databases an internal one, and no
+   container gets more of the disk than it needs. After every change, `sudo jc-audit` proves it from inside.
+5. **No default passwords, no secrets in chat or git.** Generate every secret (`openssl rand -hex 32`), keep
    them in `/etc/junkyard/secrets.json` (mode 600) and in the owner's password manager, and never print them.
-5. **Measure, then say.** "Done" means you ran it and saw it work. Report what works, what does not, and what
+6. **Measure, then say.** "Done" means you ran it and saw it work. Report what works, what does not, and what
    was skipped, with real numbers. A test the owner must do from their phone is listed as theirs, not as done.
-6. **Pin versions.** Use the image versions in `templates/compose/`. Update one service at a time, after a backup.
-7. **Leave a handover.** At the end write `/root/JUNKYARD.md` on the server (and a copy for the owner): what
+7. **Pin versions.** Use the image versions in `templates/compose/`, unless `jc-audit` reports a published hole in one:
+   then the fixed version. Update one service at a time, after a backup.
+8. **Leave a handover.** At the end write `/root/JUNKYARD.md` on the server (and a copy for the owner): what
    is installed, where, how to reach it, how to restore it, and what is left. The next session starts there.
-8. **Read `references/lessons.md` before you start.** Every line in it cost a real outage.
+9. **Read `references/lessons.md` before you start.** Every line in it cost a real outage.
 
 ## What you need from the owner
 
@@ -71,8 +75,8 @@ Work through these in order. Each step has its own reference file: read it when 
 
 Steps 2 to 5 are not optional: they are what makes this a server and not a pile of containers.
 
-Later, on a server already built with this skill: updating its code or a service, removing a service, or
-removing everything is in `references/maintenance.md`.
+Later, on a server already built with this skill: the security check, updating its code or a service, removing a
+service, or removing everything is in `references/maintenance.md`.
 
 ## The menu (show it to the owner in step 1)
 
@@ -109,7 +113,8 @@ What the assistant can do (each is a module; the ones that need a service instal
 
 - `components/`: code written for this server, each with tests: `filebridge` (chat files, archive, file tools),
   `dlbridge` (downloads), `webtool` (search and reading), `mailwatch`, `voice-bridge` (calls), `ops` (`jc-ops`,
-  the only actions the assistant may run on the server), `isolate` (`jc-isolate`, network isolation),
+  the only actions the assistant may run on the server), `guard` (`jc-guard`, default deny between containers),
+  `isolate` (`jc-isolate`, a second lock on the risky networks), `audit` (`jc-audit`, the security check),
   `backup` (`jc-backup`, `jc-snapshot`, `jc-offsite`, `jc-notify`)
 - `workflows/`: the assistant's n8n workflows as templates, its prompts, its messages (English, Arabic) and
   database schema

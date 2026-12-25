@@ -26,6 +26,28 @@ Each line here broke something on the real server this skill comes from. They ar
 - **A system image that includes Docker's images** is 25 GB, takes 22 minutes, and starves the machine while it
   runs. Images are pulled again from the pinned versions; leave them out and run the image job at idle priority.
 
+## Security
+- **Isolating only the risky services leaves the rest open.** The networks nobody worried about can still
+  reach SSH, the computers at home and every service behind Cloudflare Access without its login. Deny by default
+  (`jc-guard`), list the exceptions.
+- **A port on `172.17.0.1` is open to every container**, not only to the one it was made for. Access protects the
+  front door; this is the side door.
+- **A public site on the assistant's network** sees WhatsApp and the database. It gets its own network and one
+  internal network to n8n.
+- **Isolation is what a connection attempt says**, not what the rules say. Test from inside each container, before and
+  after; and test what must still work, because a guard that breaks DNS for `docker build` looks fine for weeks.
+- **Docker gives a container another address after a restart**, and an automatic network can take the subnet another
+  one needs. Everything named in a firewall rule has a fixed address, subnet and bridge name.
+- **An internal network cannot publish ports**, silently: the container starts and nothing listens.
+- **A dashboard with the whole disk mounted "only for the free space"** could read every photo and passport. An empty
+  folder on the same disk gives the same number.
+- **The helper nobody thinks about has the worst holes.** The applications are kept up to date; a document converter
+  behind one of them had published holes, one of them running commands from a file. `jc-audit` asks about every image.
+- **A project can be archived while its container runs happily.** One file manager said so only in its own log.
+- **Folders under `/opt` are readable by every local account** unless closed, with the `.env` files and
+  database copies in them.
+- **A security check done once is worth one day.** Run `jc-audit` after every change.
+
 ## Scripts and cron
 - **"OK" must mean delivered.** Every send in the notification workflow continues on error, so a dead WhatsApp
   answered "ok" and the reminder was deleted. The answer says which channels delivered, and a reminder is kept
@@ -50,7 +72,7 @@ Each line here broke something on the real server this skill comes from. They ar
 - **Vaultwarden and Jellyfin cannot sit behind Access**: their apps never show the email page. Protect them as in
   `cloudflare.md`, and never open Vaultwarden's signups: the owner's email is invited (`services.md`).
 - **A container cannot reach a port published on 172.17.0.1 from its own network** (Docker leaves that traffic to
-  the host, and ufw drops it): containers in the same compose talk by name.
+  the host, and the firewall drops it): containers in the same compose talk by name.
 - **A Home Assistant behind the tunnel answers 400** until `trusted_proxies` includes `127.0.0.1` and `::1`.
 - **Home Assistant (2026.x) stores `http:` settings in `.storage/http` after the first start**, ignores the YAML,
   and rolls back a change that is not confirmed in its web page within five minutes. Set `http:` before the first

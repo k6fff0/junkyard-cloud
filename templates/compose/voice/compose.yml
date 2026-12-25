@@ -1,5 +1,6 @@
 # Phone calls with the assistant (Twilio <-> OpenAI Realtime). Public at voice.DOMAIN WITHOUT Access (Twilio
 # must reach it); the long secret in the path is the protection. See references/assistant.md, calls.
+# Open to the internet, so it never joins the assistant network: it sees n8n, not WhatsApp or the documents.
 name: voice
 services:
   voice:
@@ -14,7 +15,11 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
-    networks: [assistant]
+    networks: [voice, n8n-public]
 networks:
-  assistant:
+  voice:                  # its way to OpenAI, and the published port
+    name: voice
+    driver_opts: {com.docker.network.bridge.name: br-voice}
+    ipam: {config: [{subnet: 172.30.115.0/24}]}
+  n8n-public:
     external: true

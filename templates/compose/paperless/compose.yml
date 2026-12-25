@@ -1,5 +1,7 @@
 # Documents archive. docs.DOMAIN -> 127.0.0.1:8010 behind Access. On the assistant network as "paperless".
 # Files on the big disk; its database is found and dumped by the nightly backup.
+# Gotenberg and Tika open files from anyone: their network has no way out, so a booby-trapped document cannot
+# call home. Gotenberg 8 gets no more fixes; Paperless cannot use 9 yet (check its release notes when updating).
 name: paperless
 services:
   broker:
@@ -58,7 +60,7 @@ services:
       assistant:
         aliases: [paperless]
   gotenberg:
-    image: docker.io/gotenberg/gotenberg:8.37
+    image: docker.io/gotenberg/gotenberg:8.40.0
     container_name: paperless_gotenberg
     restart: unless-stopped
     command: ["gotenberg", "--chromium-disable-javascript=true", "--chromium-allow-list=^file:///tmp/.*"]
@@ -67,5 +69,10 @@ services:
     container_name: paperless_tika
     restart: unless-stopped
 networks:
+  default:
+    name: paperless
+    internal: true
+    driver_opts: {com.docker.network.bridge.name: br-paperless}
+    ipam: {config: [{subnet: 172.30.117.0/24}]}
   assistant:
     external: true

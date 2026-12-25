@@ -1,5 +1,5 @@
 # Photos. photos.DOMAIN -> 127.0.0.1:2283 behind Access (phone app: service token headers).
-# Based on Immich's release compose for v3.2.4; when updating, take the new release's compose and keep the port
+# Based on Immich's release compose, used with v3.4.3; when updating, take the new release's compose and keep the port
 # binding on 127.0.0.1. Read the release notes first: the database image is tied to the version.
 name: immich
 services:

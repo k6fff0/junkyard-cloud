@@ -1,9 +1,11 @@
 # Files in the browser. files.DOMAIN -> 127.0.0.1:8080 behind Access. Runs as the owner's user (not root) and
 # sees only FILES_ROOT, never / or /etc.
+# The project was archived on 2026-09-01 and gets no security fixes: never publish it without Access, never on
+# the LAN, and give it a folder made for sharing, not the whole disk.
 name: filebrowser
 services:
   filebrowser:
-    image: filebrowser/filebrowser:v2.63.18
+    image: filebrowser/filebrowser:v2.63.23
     container_name: filebrowser
     restart: unless-stopped
     user: "${PUID}:${PGID}"

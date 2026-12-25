@@ -3,7 +3,7 @@
 The only things the assistant may do on the server itself. n8n reaches it over SSH with a key that is locked to
 this one command in `authorized_keys`:
 
-    restrict,from="172.16.0.0/12",command="/usr/local/sbin/jc-ops ssh" ssh-ed25519 AAAA... n8n
+    restrict,from="172.30.100.10",command="/usr/local/sbin/jc-ops ssh" ssh-ed25519 AAAA... n8n
 
 Actions: `status` (time, load, memory, disks, tunnel, containers, backup status files), `restart <container>`
 (only names in `restartable`), `remind_add <time> <base64 text or JSON {text, channels, repeat}>`,

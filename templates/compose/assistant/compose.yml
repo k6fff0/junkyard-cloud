@@ -1,6 +1,6 @@
 # The assistant's core: n8n, its Postgres (n8n's own database and the assistant's), WAHA (WhatsApp on the
-# assistant's second number) and the file bridge. All on the "assistant" network (see references/network.md).
-# Never publish WAHA: only n8n and the file bridge talk to it.
+# assistant's second number) and the file bridge (see references/network.md for the three networks).
+# Never publish WAHA: only n8n and the file bridge talk to it. The databases are seen by n8n alone.
 name: assistant
 services:
   postgres:
@@ -19,10 +19,10 @@ services:
       test: ["CMD-SHELL", "pg_isready -U n8n -d n8n"]
       interval: 10s
       retries: 10
-    networks: [assistant]
+    networks: [n8n-db]
 
   n8n:
-    image: n8nio/n8n:2.42.6
+    image: n8nio/n8n:2.50.20
     container_name: n8n
     restart: unless-stopped
     depends_on:
@@ -50,7 +50,10 @@ services:
       - "172.17.0.1:5678:5678"   # isolated containers allowed to call n8n (jc-isolate exceptions)
     volumes:
       - ./n8n:/home/node/.n8n
-    networks: [assistant]
+    networks:
+      assistant: {ipv4_address: 172.30.100.10}   # fixed: guard.allow and the jc-ops key name this address
+      n8n-db: {}
+      n8n-public: {}
 
   waha:
     image: devlikeapro/waha:gows-2026.9.2
@@ -89,3 +92,13 @@ services:
 networks:
   assistant:
     external: true
+  n8n-db:                 # Postgres and n8n, nobody else; no way out
+    name: n8n-db
+    internal: true
+    driver_opts: {com.docker.network.bridge.name: br-n8ndb}
+    ipam: {config: [{subnet: 172.30.101.0/24}]}
+  n8n-public:             # services open to the internet that call an n8n webhook (calls, a contact form)
+    name: n8n-public
+    internal: true
+    driver_opts: {com.docker.network.bridge.name: br-n8npub}
+    ipam: {config: [{subnet: 172.30.102.0/24}]}

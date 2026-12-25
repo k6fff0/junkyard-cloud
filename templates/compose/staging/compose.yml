@@ -10,7 +10,7 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT}:${APP_INTERNAL_PORT}"
     depends_on: [db]
-    networks: [project]
+    networks: [web, db]
   db:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -20,6 +20,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
     volumes:
       - ./postgres:/var/lib/postgresql/data
-    networks: [project]
+    networks: [db]
 networks:
-  project: {}
+  web: {}
+  db: {internal: true}     # the database: the app only, no internet

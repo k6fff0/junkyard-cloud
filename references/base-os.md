@@ -26,8 +26,8 @@ Every SSH or firewall change is made with an undo timer, and the timer is stoppe
 sudo cp /etc/ssh/sshd_config.d/00-junkyard.conf /root/00-junkyard.conf.bak 2>/dev/null || true
 sudo systemd-run --on-active=180 --unit=jc-undo /bin/sh -c \
   'rm -f /etc/ssh/sshd_config.d/00-junkyard.conf; cp /root/00-junkyard.conf.bak /etc/ssh/sshd_config.d/ 2>/dev/null; ufw disable; systemctl restart ssh'
-printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' | \
-  sudo tee /etc/ssh/sshd_config.d/00-junkyard.conf
+printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\nX11Forwarding no\nAllowUsers root %s\n' "$USER" | \
+  sudo tee /etc/ssh/sshd_config.d/00-junkyard.conf      # AllowUsers: a service account made later cannot log in
 sudo sshd -t && sudo systemctl restart ssh
 sudo sshd -T | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin) '
 # must print: passwordauthentication no / kbdinteractiveauthentication no / permitrootlogin without-password
@@ -39,7 +39,11 @@ The file is named `00-...` on purpose: sshd keeps the **first** value it reads, 
 `50-cloud-init.conf` with `PasswordAuthentication yes`, which would win over a later name (it did: the hardening
 looked done and passwords still worked). Never report this step done without the `sshd -T` lines above.
 
-If the new login fails, wait three minutes: the old settings come back by themselves.
+If the new login fails, wait three minutes: the old settings come back by themselves. The password still works on
+the machine's own keyboard and screen: that is the owner's last way in, so tell them to keep it.
+
+A `sudo` rule without a password names one exact command and never `SETENV` (the caller could then choose what the
+command loads, and be root). To let one variable through, name it: `Defaults!/path/to/command env_keep += "NAME"`.
 
 ## 3. Firewall
 
@@ -47,13 +51,14 @@ If the new login fails, wait three minutes: the old settings come back by themse
 sudo systemd-run --on-active=180 --unit=jc-undo /usr/sbin/ufw disable
 sudo ufw default deny incoming && sudo ufw default allow outgoing
 sudo ufw allow from <LAN subnet, e.g. 192.168.1.0/24> to any port 22 proto tcp
-sudo ufw allow from 172.16.0.0/12 to any port 22 proto tcp     # the assistant's locked SSH key (jc-ops)
+sudo ufw allow from 172.30.100.10 to any port 22 proto tcp     # n8n only: the assistant's locked SSH key (jc-ops)
 sudo ufw --force enable
 # new login works?  sudo systemctl stop jc-undo.timer
 ```
 
 No port is opened to the internet: the tunnel connects outwards. Remember that Docker's published ports skip
-`ufw`, which is why every compose file here binds to `127.0.0.1` or `172.17.0.1` only.
+`ufw`, which is why every compose file here binds to `127.0.0.1` or `172.17.0.1` only, and why the containers get
+their own firewall in `network.md` (`jc-guard`).
 
 ## 4. Updates, time, basics
 
@@ -139,9 +144,14 @@ has (the table in `interview.md`), say so before installing them, and offer fewe
 ## 7. Folders
 
 ```
-sudo install -d -m 755 /opt/junkyard           # one folder per service: /opt/junkyard/<service>
-sudo install -d -m 700 /etc/junkyard           # config.json, secrets.json, notify-secret
-sudo install -d -m 755 /mnt/storage/backups /mnt/storage/backups/status
+sudo install -d -m 700 -o "$USER" /opt/junkyard   # one folder per service: /opt/junkyard/<service>
+sudo install -d -m 700 /etc/junkyard              # config.json, secrets.json, notify-secret
+sudo install -d -m 700 /mnt/storage/backups && sudo install -d -m 755 /mnt/storage/backups/status
+sudo install -d -m 755 /mnt/storage/disk-size     # stays empty: how the dashboard reads the disk's free space
 ```
+
+Mode 700 on the top folder closes everything below it to other local users, whatever a container writes there
+(a database dump, an `.env` someone forgot). Containers do not mind: Docker opens their folders as root. Give every
+data folder made later on `/mnt/storage` (photos, documents) mode 700 too.
 
 Clone this repository to `/opt/junkyard/src` (read only for the services; you copy templates out of it).

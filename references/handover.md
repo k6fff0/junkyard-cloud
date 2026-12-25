@@ -3,11 +3,12 @@
 ## The final check (all of it, and write down the results)
 
 1. `sudo reboot`, then: every container up (`docker ps` shows no restarting), `cloudflared` active, every
-   `jc-isolate@*` active, `installer/jc_n8n.py status` all active. A server that only works until the next
+   `jc-guard` and `jc-isolate@*` active, `installer/jc_n8n.py status` all active. A server that only works until the next
    power cut is not done.
 2. From outside (mobile data): each hostname loads, protected ones ask for the email code.
 3. Backups: last night's cards OK, or run them now (`backups.md`, prove it).
-4. Isolation: the two checks in `network.md` for each isolated network.
+4. Security: `sudo jc-audit` after the reboot says "0 to fix", and the owner recognized every key it lists. Then the
+   other half: every dashboard dot green and every monitor up (nothing they need was cut).
 5. Monitoring: stop one container, get the message, start it, get the "back" message.
 6. The assistant: the table in `assistant.md` section 8, with the owner, from their phone.
 7. Updates: `unattended-upgrades` active, and `docker compose pull` is never automatic.
@@ -29,6 +30,7 @@ Write it in the owner's language, for someone who does not remember any of this:
   - a dead house: a new machine, Ubuntu, restic with the off-site env and password, restore, start
 - the assistant: its numbers, models, modules, how to re-pair WhatsApp, how to change a key
   (`--update-credentials`), how to turn a module on or off (config, then `install`)
-- what is left to do and what the owner must do themselves (2FA, Recovery Code on paper, phone app headers)
+- what is left to do and what the owner must do themselves (2FA in Vaultwarden and in n8n, Recovery Code on paper, phone app
+  headers)
 
 Keep the last section honest: anything not tested from the owner's phone is listed as not yet confirmed.

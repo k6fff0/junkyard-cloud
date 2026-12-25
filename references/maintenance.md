@@ -17,18 +17,46 @@ Then bring what changed into service, and nothing else:
 |---|---|
 | `workflows/` or `installer/` | `sudo python3 installer/jc_n8n.py install --config /etc/junkyard/config.json --secrets /etc/junkyard/secrets.json`, then `status` |
 | `components/<name>` | in the service folder that builds it: `docker compose up -d --build` |
-| `components/backup`, `ops`, `isolate` scripts | `sudo install -m 755` them again to `/usr/local/sbin/` (as in their step) |
+| `components/backup`, `ops`, `isolate`, `guard`, `audit` scripts | `sudo install -m 755` them again to `/usr/local/sbin/` (as in their step) |
 | `templates/compose/<name>` | compare with `/opt/junkyard/<name>/compose.yml` and copy the change by hand: the live file has the owner's values |
 | `references/` | nothing to run; read what is new |
+
+### A server built before `jc-guard` existed
+
+Do it in this order, one service at a time, with a fresh `jc-backup` first:
+
+1. `/etc/junkyard/guard.allow` from the example, then the fixed addresses it names: n8n `172.30.100.10` (if another
+   container already has it, restart that one after n8n) and the dashboard's network (`network.md`).
+2. n8n's databases onto `n8n-db`, voice onto `voice` + `n8n-public`, Paperless's helpers onto an internal network:
+   compare each `compose.yml` with its template. Data does not move; only the networks change.
+3. `sudo systemctl enable --now jc-guard`, then `from=` in the assistant's line of `/root/.ssh/authorized_keys` and the
+   `ufw` rule for port 22 to n8n's address (keep the owner's own rule).
+4. `sudo jc-audit`, everything the owner uses, a reboot, and `jc-audit` again.
+
+## The security check (after every change, and once a month)
+
+```
+sudo jc-audit
+```
+
+Read-only, about a minute: SSH as it really is, whose keys log in, files others can read, ports open to the home
+network, what each container can really reach, waiting updates, and the security holes published for the exact
+versions that run (it asks GitHub's public list, sending only project names). Fix every `FAIL`; show the owner the
+`LOOK` lines (a key nobody recognizes is not deleted before they answer). A finding they choose to live with goes
+into `/etc/junkyard/audit.accept` as `part of the line | why`, so it stays visible.
+
+A `FAIL` for a hole means: update that service now, as below. No fix listed: cut what the service can reach
+(internal network, smaller folder), or remove it.
 
 ## Update a service's version
 
 One service at a time, never all at once, never automatically:
 
-1. Read its release notes from the current version to the new one (breaking changes, database migrations).
+1. Read its release notes from the current version to the new one (breaking changes, database migrations). A project
+   that was archived, or has had no release for a year, is a reason to offer the owner a replacement.
 2. Run the nightly backup now (`sudo jc-backup`) and check it says OK.
 3. Change the pinned version in `/opt/junkyard/<name>/compose.yml`, then `docker compose pull && docker compose up -d`.
-4. Check it as in its step (`services.md`), and its monitor goes green. If it fails, put the old version back and
+4. Check it as in its step (`services.md`), its monitor goes green, and `sudo jc-audit` finds nothing new. If it fails, put the old version back and
    start it again; restore its data from last night's copy only if the new version changed the data.
 5. Write the new version in `/root/JUNKYARD.md`.
 
@@ -58,9 +86,11 @@ order, so the server is never open while half removed:
    ```
    for u in $(systemctl list-units --all --plain --no-legend 'jc-isolate@*' | awk '{print $1}'); do
      sudo systemctl disable --now "$u"; done
-   sudo rm -f /etc/systemd/system/jc-isolate@.service /etc/cron.d/jc-backup /etc/cron.d/jc-ops \
+   sudo systemctl disable --now jc-guard && sudo reboot      # a reboot clears its firewall rules; then go on
+   sudo rm -f /etc/systemd/system/jc-guard.service /etc/systemd/system/jc-isolate@.service /etc/cron.d/jc-backup /etc/cron.d/jc-ops \
      /usr/local/sbin/jc-backup /usr/local/sbin/jc-snapshot /usr/local/sbin/jc-offsite \
-     /usr/local/sbin/jc-backup-status /usr/local/sbin/jc-notify /usr/local/sbin/jc-ops /usr/local/sbin/jc-isolate
+     /usr/local/sbin/jc-backup-status /usr/local/sbin/jc-notify /usr/local/sbin/jc-ops /usr/local/sbin/jc-isolate \
+     /usr/local/sbin/jc-guard /usr/local/sbin/jc-audit
    sudo sed -i '/n8n-jc-ops/d' /root/.ssh/authorized_keys      # the assistant's restricted key
    sudo systemctl daemon-reload
    docker network rm assistant                                 # the one network made by hand (network.md)
