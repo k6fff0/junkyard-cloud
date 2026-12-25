@@ -13,6 +13,7 @@ Looks at the server as it really is and changes nothing. About a minute:
 | ports | containers published on every address (Docker skips `ufw`) |
 | containers | full power over the server, `docker.sock`, a whole disk mounted, unpinned versions, shared databases |
 | isolation | from inside each container it tries to open everything that listens on the server, in the other containers and on the router, and compares with `guard.allow` |
+| no internet | networks with a `no-internet` line in `guard.allow`: tried from inside, with addresses the server itself can open at that moment |
 | versions | the security advisories each project published on GitHub, against the exact version that runs; waiting system updates |
 
 `FAIL` = fix it, `WARN` = fix it or accept it knowingly, `LOOK` = only the owner can judge. To accept a finding, write

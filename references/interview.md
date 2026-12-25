@@ -24,7 +24,7 @@ What the hardware can carry (measured on a test build, idle; peaks are higher, a
 
 | RAM | Comfortable with |
 |---|---|
-| 4 GB | the base, the assistant (no archive), Vaultwarden, file browser |
+| 4 GB | the base, the assistant (no archive), Vaultwarden, file manager |
 | 8 GB | add the archive (Paperless + Stirling), links, downloads |
 | 16 GB | everything, including photos with face and object search and media transcoding |
 

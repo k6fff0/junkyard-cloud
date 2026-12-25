@@ -61,6 +61,7 @@ printf 'BRIDGE=br-b\nSUBNET=172.30.101.0/24\nGATEWAY=172.17.0.1\nALLOW_HOST="any
 # 1. before the guard everything is open: the checks below really test the guard
 open other 172.17.0.1 22 "no guard yet"; open other 172.17.0.1 8222 "no guard yet"
 open other 172.30.101.5 80 "no guard yet"; open other 192.168.1.1 80 "no guard yet"
+open vault 203.0.113.9 443 "no guard yet"
 
 sh /t/jc-guard | grep -q 'plus 3 listed' && ok || no "3 listed connections"
 before=$(iptables -S)
@@ -68,7 +69,7 @@ sh /t/jc-guard >/dev/null
 [ "$before" = "$(iptables -S)" ] && ok || no "running twice changes nothing"
 
 # 2. what must keep working
-open other 203.0.113.9 443 "internet"; open n8n 172.30.100.20 80 "its own network"
+open vault 203.0.113.9 443 "internet, until its line says no"; open other 203.0.113.9 443 "internet"; open n8n 172.30.100.20 80 "its own network"
 open n8n 172.17.0.1 22 "listed"; open n8n 172.17.0.1 8222 "listed, published by another container"
 open vault 172.17.0.1 9000 "an exception from its isolate file"; open build 192.168.1.1 53 "DNS for docker build"
 
@@ -83,7 +84,8 @@ shut build 172.17.0.1 22 "docker0 to the server"
 # 4. a bad line is refused and the working rules stay as they were
 now=$(iptables -S)
 for bad in '172.30.100.10|172.17.0.1|22' '172.30.100.x|172.17.0.1|22|x' '172.30.100.10|172.17.0.0/16|22|x' \
-           '172.30.100.10|172.17.0.1|22;80|x' '|172.17.0.1|22|x' '172.30.100.10|172.17.0.1||x'; do
+           '172.30.100.10|172.17.0.1|22;80|x' '|172.17.0.1|22|x' '172.30.100.10|172.17.0.1||x' \
+           '172.30.101.0/24|no-internet|443|x' '172.30.101.0/24|no-internet|-|' 'br-b|no-internet|-|x' '172.30.101.0/24|no-net|-|x'; do
   printf '172.30.100.10|172.17.0.1|22|good\n%s\n' "$bad" > $JC_GUARD_ALLOW
   if sh /t/jc-guard 2>/dev/null; then no "accepted: $bad"; else ok; fi
 done
@@ -94,7 +96,17 @@ printf '172.30.100.10|172.17.0.1|8222|only this\n' > $JC_GUARD_ALLOW
 sh /t/jc-guard >/dev/null
 shut n8n 172.17.0.1 22 "its line was removed"; open n8n 172.17.0.1 8222 "still listed"
 
-# 6. without Docker's chain it stops with a clear reason
+# 6. a network without internet: nothing goes out, listed connections (one is in its isolate file) and visitors still work
+printf '172.30.101.0/24|no-internet|-|private files\n172.30.100.10|172.17.0.1|8222|its page\n' > $JC_GUARD_ALLOW
+sh /t/jc-guard | grep -q 'plus 2 listed connections; networks without internet: 1' && ok || no "it says how many"
+shut vault 203.0.113.9 443 "no-internet"; open other 203.0.113.9 443 "the other networks keep it"
+open vault 172.17.0.1 9000 "its listed exception"; open n8n 172.17.0.1 8222 "a listed visitor"
+ip netns exec router ip route add 172.30.101.0/24 via 192.168.1.2
+python3 -c "import socket; socket.create_connection(('172.30.101.5', 80), 2)" && ok || no "the server must still open its page"
+printf '172.30.100.10|172.17.0.1|8222|its page\n' > $JC_GUARD_ALLOW; sh /t/jc-guard >/dev/null
+open vault 203.0.113.9 443 "its line was removed"
+
+# 7. without Docker's chain it stops with a clear reason
 iptables -F FORWARD; iptables -F DOCKER-USER; iptables -X DOCKER-USER
 msg=$(sh /t/jc-guard 2>&1) && no "ran without DOCKER-USER" || true
 echo "$msg" | grep -q "start Docker first" && ok || no "clear message: $msg"

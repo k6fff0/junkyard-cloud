@@ -76,7 +76,21 @@ says 'OK +isolation: 4 of 4 containers'
 silent '(files|port|database|guard|container|isolation): .*(can read /opt|every address|shares|does not send|sees all|can reach)'
 docker exec notes-web wget -q -T 3 -O /dev/null "http://$D:8099" 2>/tmp/err || grep -q 404 /tmp/err && ok || no "the listed connection must work"
 
-# 3. an accepted finding stays in the report with its reason
+# 3. a network without internet: the line alone is not enough, the guard has to run, and names are closed apart
+echo '172.30.51.0/24|no-internet|-|notes: private' >> /etc/junkyard/guard.allow
+audit
+says 'FAIL +internet: notes-web reaches it'
+sh /c/guard/jc-guard >/dev/null
+audit
+says 'WARN +internet: notes-web has none, but it can still look up names'
+sed -i 's/^    networks:$/    dns: ["127.0.0.1"]\n    networks:/' /opt/junkyard/notes/compose.yml
+docker compose -f /opt/junkyard/notes/compose.yml up -d >/dev/null 2>&1
+audit
+says 'OK +internet: notes-web has none, as guard.allow says'
+silent '(FAIL|WARN) +internet'
+docker exec notes-web wget -q -T 3 -O /dev/null "http://$D:8099" 2>/tmp/err || grep -q 404 /tmp/err && ok || no "the listed connection must still work"
+
+# 4. an accepted finding stays in the report with its reason
 docker network connect shop notes-web
 echo 'shop-db shares|notes keeps its cache there' > /etc/junkyard/audit.accept
 audit

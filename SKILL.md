@@ -90,7 +90,7 @@ Services (each is optional):
 | Media (Jellyfin) + downloads (aria2, yt-dlp) | a personal Netflix, IDM | `templates/compose/jellyfin`, `downloads` |
 | Saved links (Karakeep) | Pocket | `templates/compose/karakeep` |
 | Smart home (Home Assistant) | vendor apps | `templates/compose/homeassistant` |
-| File browser | Dropbox | `templates/compose/filebrowser` |
+| File manager (FileBrowser Quantum) | Dropbox | `templates/compose/filebrowser` |
 | Staging for their own projects | a paid VPS | `templates/compose/staging` |
 
 What the assistant can do (each is a module; the ones that need a service install it):

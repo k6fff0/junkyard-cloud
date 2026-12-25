@@ -101,23 +101,40 @@ Container names (for `restartable`, `REQUIRED_DBS`, monitors and `docker logs`);
   unconfirmed changes after five minutes (see `lessons.md`).
 - Check: open it through the tunnel without a 400 error.
 
-## File browser (`filebrowser`)
+## File manager (`filebrowser`)
 
-**Tell the owner first:** this project was archived on 2026-09-01 and has published security holes that nobody will
-fix. Behind Access, with a folder made for sharing (never the whole disk), the risk is theirs alone; if they do not
-need it, leave it out.
+FileBrowser Quantum, the maintained successor of File Browser (archived on 2026-09-01, with holes nobody will fix).
 
-- `files.DOMAIN` → `127.0.0.1:8080`, behind Access. Runs as a normal user, sees `FILES_ROOT` only (read and write
-  to the folders the owner chooses; never `/` or `/etc`).
-- Before the first start, its folders must belong to that user (`PUID`, 1000 by default), or it stops at once:
-  `sudo install -d -o 1000 -g 1000 database config /mnt/storage/share` (the last one = `FILES_ROOT`).
-- The first start makes the `admin` user with a random password that appears **only** in the log. Keep it in the
-  secrets file without printing it, and give it to the owner for their password manager:
+- `files.DOMAIN` → `127.0.0.1:8080`, behind Access. Runs as a normal user, sees `FILES_ROOT` only, and has no internet:
+  keep the `172.30.118.0/24|no-internet` line in `guard.allow` (`network.md`).
+- Its folders must belong to that user (`PUID`, 1000 by default) before the first start. That start makes `admin` with
+  a random password that appears **only** in the log; keep it in the secrets file without printing it:
   ```
-  sudo docker logs filebrowser 2>&1 | sed -n 's/.*randomly generated password: *//p' | head -1 | sudo python3 -c '
+  sudo install -d -o 1000 -g 1000 -m 700 data /var/cache/filebrowser && sudo chown 1000:1000 data/config.yaml
+  [ -d /mnt/storage/share ] || sudo install -d -o 1000 -g 1000 -m 750 /mnt/storage/share      # FILES_ROOT
+  docker compose up -d && sudo systemctl restart jc-guard
+  sleep 10
+  sudo docker logs filebrowser 2>&1 | sed -n 's/.*Generated initial admin password.*): *//p' | head -1 | sudo python3 -c '
   import json, sys; p = "/etc/junkyard/secrets.json"; s = json.load(open(p))
-  s["filebrowser_admin_password"] = sys.stdin.read().strip(); json.dump(s, open(p, "w"), indent=1)'
+  s["filebrowser_first_password"] = sys.stdin.read().strip(); json.dump(s, open(p, "w"), indent=1)'
   ```
+- Give the owner that first password. It only opens the page where they choose their own (12 characters or more, into
+  their password manager); then they turn on two-factor authentication in their profile. Whoever logs in can download
+  everything it shows: no internet stops the program, not a visitor.
+- Search starts empty and folder sizes are wrong until the first index ends (700,000 files took about ten minutes).
+  It never finds hidden files (a name or a folder that starts with a dot); showing those is a switch in the profile.
+- Check: upload a file from the phone over mobile data, open it, delete it; `sudo jc-audit --offline` says
+  `internet: filebrowser has none`.
+
+**The owner wants the whole disk in it?** It is their decision; do it so that a slip of a finger or a hole costs little:
+
+- The files of other services belong to other users, so it has to run as root, with one power and no more:
+  `user: "0:0"` and `cap_add: [DAC_OVERRIDE]` under `cap_drop: [ALL]`. Never `DAC_READ_SEARCH`: with it a program can
+  open files outside its container.
+- Mount `/mnt/storage:/files`, then again, read-only, every folder that a program manages or that cannot be replaced:
+  `/mnt/storage/backups:/files/backups:ro`, and the same for photos, documents and keys. They open and download; nothing
+  in them can be changed or deleted from the page.
+- It stays without internet, and `jc-audit` keeps saying that it sees the whole disk: `audit.accept`, with the reason.
 
 ## Staging for their projects (`staging`)
 

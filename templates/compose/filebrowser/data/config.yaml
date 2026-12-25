@@ -1,0 +1,33 @@
+# FileBrowser Quantum 2.x. A key it does not know stops it at startup. Users and their settings are in database.sqlite.
+server:
+  disableUpdateCheck: true       # it has no internet
+  cacheDir: /cache
+  cacheDirMaxSizeMB: 4096
+  numImageProcessors: 2
+  filesystem:
+    createFilePermission: "640"
+    createDirectoryPermission: "750"
+  database:
+    path: /home/filebrowser/data/database.sqlite
+  logging:
+    - levels: "info|warning|error"
+      noColors: true
+  sources:
+    - path: "/files"
+      name: "Files"
+      config:
+        private: true            # no public links: Access would stop their visitors anyway
+        defaultEnabled: true
+        defaultPermissions: {view: true, download: true, modify: true, delete: true, create: true}
+auth:
+  tokenExpirationHours: 24
+  methods:
+    password:
+      enabled: true
+      minLength: 12
+      signup: false
+http:
+  port: 80
+  disableWebDAV: true            # WebDAV apps cannot pass the Access login page
+  trustProxyHeaders: true        # the real visitor in the log and in the login limits, not the tunnel
+  trustedProxies: ["172.30.118.1"]

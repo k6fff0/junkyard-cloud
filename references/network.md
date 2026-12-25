@@ -25,6 +25,7 @@ the router, and the ports behind Cloudflare Access without its login.
 | jellyfin | 172.30.114.0/24 | br-jellyfin | media server | internet only |
 | voice | 172.30.115.0/24 | br-voice | calls | internet only (and n8n through n8n-public) |
 | homepage | 172.30.116.0/24 | br-homepage | dashboard (.10) | internet; the status dots in `guard.allow` |
+| files | 172.30.118.0/24 | br-files | file manager | nothing, not even the internet |
 | paperless (internal) | 172.30.117.0/24 | br-paperless | Paperless, its database, Gotenberg, Tika | nothing |
 
 The compose templates fix these. The services on `assistant` call each other by name (`http://n8n:5678`,
@@ -57,6 +58,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now jc-guard
 something that failed and that you understand: `journalctl -k -g JC-DENY` shows what was refused (`SRC`, `DST`,
 `DPT`). "Who" is a fixed address, given in the compose file (`ipv4_address`): the address Docker picks changes.
 After every edit: `sudo systemctl restart jc-guard`. It never touches your SSH from the home network.
+
+A service that holds private files and fetches nothing should not have the internet either: one line,
+`172.30.118.0/24|no-internet|-|files: ...`, and `dns: ["127.0.0.1"]` in its compose file (Docker's own DNS answers
+from outside the container's network, so the guard cannot see it). An `internal: true` network does the same for a
+service that publishes no port.
 
 Then, for each service that opens links or reads content from strangers, its `jc-isolate` file:
 
@@ -115,6 +121,6 @@ a service open to the internet there.
 | 8765 | voice bridge | 127.0.0.1 |
 | 8787 | web tool | 172.17.0.1 |
 | 8123 | Home Assistant (host network) | its own setting; ufw allows the LAN only |
-| 8080 | File browser | 127.0.0.1 |
+| 8080 | File manager | 127.0.0.1 |
 
 Before creating networks, check nothing else uses these subnets: `docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}}{{end}}'`.

@@ -1,18 +1,35 @@
-# Files in the browser. files.DOMAIN -> 127.0.0.1:8080 behind Access. Runs as the owner's user (not root) and
-# sees only FILES_ROOT, never / or /etc.
-# The project was archived on 2026-09-01 and gets no security fixes: never publish it without Access, never on
-# the LAN, and give it a folder made for sharing, not the whole disk.
+# Files in the browser: FileBrowser Quantum. files.DOMAIN -> 127.0.0.1:8080 behind Access.
+# Runs as the owner's user (not root), sees only FILES_ROOT, and has no internet: the no-internet line in
+# /etc/junkyard/guard.allow. A hole in it then has nowhere to send the files.
 name: filebrowser
 services:
   filebrowser:
-    image: filebrowser/filebrowser:v2.63.23
+    image: ghcr.io/gtsteffaniak/filebrowser:2.1.1-stable
     container_name: filebrowser
     restart: unless-stopped
     user: "${PUID}:${PGID}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
+    mem_limit: 1g
     ports:
       - "127.0.0.1:8080:80"
     volumes:
-      - ${FILES_ROOT}:/srv
-      - ./database:/database
-      - ./config:/config
-    security_opt: ["no-new-privileges:true"]
+      - ${FILES_ROOT}:/files
+      - ./data:/home/filebrowser/data      # config.yaml, and the database (users, settings)
+      - ${CACHE_ROOT}:/cache               # search index and thumbnails: rebuilt when missing, not in the backups
+    dns: ["127.0.0.1"]                     # nobody answers there: names do not leave either
+    networks: [files]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}
+
+networks:
+  files:
+    name: files
+    driver_opts:
+      com.docker.network.bridge.name: br-files
+    ipam:
+      config:
+        - subnet: 172.30.118.0/24

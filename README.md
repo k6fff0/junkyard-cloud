@@ -73,7 +73,7 @@ junk. This repository is that server's code and know-how, generalized and tested
 | Media (Jellyfin) + downloads (aria2, yt-dlp) | a personal Netflix, a download manager |
 | Saved links (Karakeep) | Pocket |
 | Smart home (Home Assistant) | vendor apps |
-| File browser | Dropbox |
+| File manager (FileBrowser Quantum) | Dropbox |
 | Staging for your own projects | a paid VPS |
 
 ## The assistant

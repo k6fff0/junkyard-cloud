@@ -58,6 +58,11 @@ class Connections(unittest.TestCase):
         self.assertFalse(audit.allowed(rules, ["172.30.100.11"], "172.17.0.1", 22))
         self.assertFalse(audit.allowed(rules, ["172.30.100.10"], "192.168.1.1", 22))
 
+    def test_a_no_internet_line_is_not_a_connection(self):
+        text = self.RULES + "172.30.118.0/24|no-internet|-|files\n# 172.30.119.0/24|no-internet|-|off\n"
+        self.assertEqual(audit.allow_rules(text), audit.allow_rules(self.RULES))
+        self.assertEqual([str(n) for n in audit.closed_networks(text)], ["172.30.118.0/24"])
+
     def test_exceptions_of_the_isolate_files_count(self):
         with tempfile.TemporaryDirectory() as d:
             os.mkdir(d + "/isolate")

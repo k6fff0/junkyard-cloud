@@ -37,6 +37,9 @@ SECRET_FILES = re.compile(r"(^\.env|\.env|\.key|\.pem|secrets.*\.json|accounts\.
 SOURCES = {"n8nio/n8n": "n8n-io/n8n", "vaultwarden/server": "dani-garcia/vaultwarden",
            "louislam/uptime-kuma": "louislam/uptime-kuma", "jellyfin/jellyfin": "jellyfin/jellyfin"}
 
+# public DNS servers: something always listens there, and some home networks block one of them
+OUTSIDE = [("1.1.1.1", 443), ("8.8.8.8", 443), ("9.9.9.9", 443)]
+
 SEVERITY = ["critical", "high", "medium", "low"]
 
 findings = []
@@ -106,9 +109,15 @@ def allow_rules(text):
     rules = []
     for line in text.splitlines():
         parts = [p.strip() for p in line.split("#")[0].split("|")]
-        if len(parts) >= 3:
+        if len(parts) >= 3 and parts[1] != "no-internet":
             rules.append((ipaddress.ip_network(parts[0], strict=False), parts[1], {int(p) for p in parts[2].split(",")}))
     return rules
+
+
+def closed_networks(text):
+    """guard.allow -> the networks its no-internet lines name"""
+    lines = ([p.strip() for p in line.split("#")[0].split("|")] for line in text.splitlines())
+    return [ipaddress.ip_network(parts[0], strict=False) for parts in lines if len(parts) >= 2 and parts[1] == "no-internet"]
 
 
 def allowed(rules, sources, address, port):
@@ -345,6 +354,30 @@ def check_isolation(all_containers):
         % (clean, len(inside), len(names)))
 
 
+def check_no_internet(all_containers):
+    """guard.allow says no-internet: prove it with addresses that this server itself can open right now"""
+    networks = closed_networks(read(ALLOW))
+    inside = [c for c in all_containers if c.own_network
+              and any(ipaddress.ip_address(a) in net for a in c.addresses.values() for net in networks)]
+    if not inside:
+        return
+    probe = [sys.executable, "-c", PROBE]
+    outside = json.loads(run(probe + [json.dumps(OUTSIDE)]) or "[]")
+    if not outside:
+        say("WARN", "internet: this server reaches none of %s, so no-internet was not tested" % ", ".join(a for a, _ in OUTSIDE))
+        return
+    for c in inside:
+        reached = json.loads(c.inside(probe + [json.dumps(outside)]) or "null")
+        if reached is None:
+            say("FAIL", "internet: could not test from inside %s" % c.name)
+        elif reached:
+            say("FAIL", "internet: %s reaches it, and guard.allow says no-internet (restart %s)" % (c.name, GUARD_UNIT))
+        elif c.host.get("Dns") != ["127.0.0.1"]:
+            say("WARN", 'internet: %s has none, but it can still look up names; add dns: ["127.0.0.1"] to its compose file' % c.name)
+        else:
+            say("OK", "internet: %s has none, as guard.allow says" % c.name)
+
+
 def isolate_rules():
     """The exceptions in /etc/junkyard/isolate/*.conf, which jc-guard honours too"""
     lines = []
@@ -428,6 +461,7 @@ def main():
     check_system()
     check_containers(everything, local)
     check_isolation(everything)
+    check_no_internet(everything)
     if "--offline" not in sys.argv[1:]:
         check_versions(everything, local)
     report = accept(findings, read(ETC + "/audit.accept"))

@@ -14,6 +14,9 @@
 #   172.30.100.10|172.17.0.1|22|n8n: jc-ops over SSH
 # "from" is a fixed container address or a whole subnet: an address Docker picks changes after a restart.
 #
+# A network that holds private files and never needs the internet can lose that too (listed connections still work):
+#   172.30.118.0/24|no-internet|-|files: nothing to fetch, nothing to send
+#
 # Refused tries are logged:  journalctl -k -g JC-DENY
 # Everything is checked first and loaded in one step: a bad line changes nothing and the old rules stay.
 # Run by jc-guard.service after Docker starts. After editing guard.allow:  systemctl restart jc-guard
@@ -46,12 +49,20 @@ connections() {
 }
 
 IP='([0-9]{1,3}\.){3}[0-9]{1,3}'
-fwd='' host='' count=0
+fwd='' host='' closed='' count=0 offline=0
 LIST=$(connections)
 while IFS='|' read -r src dst ports why; do
   [ -n "$src$dst$ports$why" ] || continue
   line="'$src|$dst|$ports|$why'"
   echo "$src" | grep -Eq "^$IP(/[0-9]{1,2})?\$" || fail "$line: 'from' must be an address or a subnet"
+  if [ "$dst" = no-internet ]; then
+    [ "$ports" = - ] || fail "$line: 'no-internet' closes everything, so the ports must be -"
+    [ -n "$why" ] || fail "$line: say why, so the next person can judge it"
+    closed="$closed-A JC-GUARD -s $src -j JC-GUARD-DROP
+"
+    offline=$((offline + 1))
+    continue
+  fi
   echo "$dst" | grep -Eq "^$IP\$" || fail "$line: the second field must be one address"
   echo "$ports" | grep -Eq '^[0-9]{1,5}(,[0-9]{1,5}){0,14}$' || fail "$line: ports must look like 22 or 80,443 (15 at most)"
   [ -n "$why" ] || fail "$line: say why, so the next person can judge it"
@@ -92,7 +103,7 @@ iptables-restore --noflush <<RULES
 -A JC-GUARD -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 -A JC-GUARD -i docker0 -p udp --dport 53 -j RETURN
 -A JC-GUARD -i docker0 -p tcp --dport 53 -j RETURN
-${same}${fwd}-A JC-GUARD -j RETURN
+${same}${fwd}${closed}-A JC-GUARD -j RETURN
 -A JC-GUARD-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 ${host}-A JC-GUARD-HOST -j JC-GUARD-DROP
 COMMIT
@@ -103,4 +114,4 @@ for i in docker0 br-+; do
   iptables -C DOCKER-USER -i "$i" -j JC-GUARD 2>/dev/null || iptables -I DOCKER-USER -i "$i" -j JC-GUARD
   iptables -C INPUT -i "$i" -j JC-GUARD-HOST 2>/dev/null || iptables -I INPUT -i "$i" -j JC-GUARD-HOST
 done
-echo "jc-guard: containers reach the internet and their own network, plus $count listed connections"
+echo "jc-guard: containers reach the internet and their own network, plus $count listed connections; networks without internet: $offline"

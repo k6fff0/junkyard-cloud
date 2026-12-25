@@ -22,7 +22,7 @@ Each line here broke something on the real server this skill comes from. They ar
 - **No swap = no warning.** On a small machine a peak does not slow things down, it kills them: n8n lost its
   database and the owner's message got no answer at all. Swap always; and say it before installing too much.
 - **Docker makes a missing bind folder as root.** n8n (uid 1000), the file bridge (10002), aria2 and the
-  downloads bridge (10001) and the file browser then stop in a loop. Make each folder with its owner first.
+  downloads bridge (10001) and the file manager then stop in a loop. Make each folder with its owner first.
 - **A system image that includes Docker's images** is 25 GB, takes 22 minutes, and starves the machine while it
   runs. Images are pulled again from the pinned versions; leave them out and run the image job at idle priority.
 
@@ -43,7 +43,13 @@ Each line here broke something on the real server this skill comes from. They ar
   folder on the same disk gives the same number.
 - **The helper nobody thinks about has the worst holes.** The applications are kept up to date; a document converter
   behind one of them had published holes, one of them running commands from a file. `jc-audit` asks about every image.
-- **A project can be archived while its container runs happily.** One file manager said so only in its own log.
+- **A project can be archived while its container runs happily.** One file manager said so only in its own log. Its
+  replacement kept the address and the folders, and the old one was deleted only after the owner had used the new one.
+- **"It cannot reach the internet" needs an address that something else can reach.** A block looked proven because
+  1.1.1.1 did not answer, but that network blocks 1.1.1.1 for everyone. Try from the server and from inside, at the same time.
+- **Docker answers names for a container that has no way out**: the firewall stops its packets, not its DNS questions.
+- **No internet protects from the program, not from a visitor.** Who logs in to a file manager downloads what it shows:
+  Access, a second factor, and the irreplaceable folders read-only.
 - **Folders under `/opt` are readable by every local account** unless closed, with the `.env` files and
   database copies in them.
 - **A security check done once is worth one day.** Run `jc-audit` after every change.

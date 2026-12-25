@@ -4,3 +4,5 @@
 172.30.100.10|172.17.0.1|22|n8n: jc-ops over SSH (one forced command)
 172.30.100.10|172.17.0.1|3010,8103,8787|n8n: saved links, downloads bridge, web tool
 172.30.116.10|172.17.0.1|3010,5678,8010,8096|dashboard: status dots
+# Networks that may not even use the internet:   from | no-internet | - | why
+172.30.118.0/24|no-internet|-|files: they hold private files and never need it

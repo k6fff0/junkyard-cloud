@@ -33,6 +33,21 @@ Do it in this order, one service at a time, with a fresh `jc-backup` first:
    `ufw` rule for port 22 to n8n's address (keep the owner's own rule).
 4. `sudo jc-audit`, everything the owner uses, a reboot, and `jc-audit` again.
 
+### A server with the old File Browser
+
+Its project was archived on 2026-09-01 and its published holes stay open. The template is now FileBrowser Quantum. The
+owner's files are not touched; the old login does not move, the owner chooses a new one:
+
+1. The new `jc-guard` and `jc-audit` to `/usr/local/sbin/`, and the `no-internet` line from `guard.allow.example`.
+2. ```
+   cd /opt/junkyard/filebrowser && docker compose down && cd .. && sudo mv filebrowser filebrowser-old
+   sudo cp -r src/templates/compose/filebrowser filebrowser && cd filebrowser && sudo cp .env.example .env
+   ```
+   Copy `FILES_ROOT`, `PUID` and `PGID` from `../filebrowser-old/.env`, then go on as in `services.md`. The address, the
+   route and the monitor stay the same.
+3. The owner uses it, says yes, and only then: `sudo rm -r /opt/junkyard/filebrowser-old` and
+   `docker rmi filebrowser/filebrowser:v2.63.23`.
+
 ## The security check (after every change, and once a month)
 
 ```

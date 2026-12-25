@@ -8,6 +8,12 @@ the connections listed in `/etc/junkyard/guard.allow`:
     from | address it dials | tcp ports | why
     172.30.100.10|172.17.0.1|22|n8n: jc-ops over SSH
 
+A network that never needs the internet can lose it too, so a hole in that service has nowhere to send your files:
+
+    172.30.118.0/24|no-internet|-|files: they hold private files and never need it
+
+Docker's own DNS still answers names there; close it in the compose file with `dns: ["127.0.0.1"]`.
+
 The exceptions in `/etc/junkyard/isolate/*.conf` (see `../isolate`) count too. Refused tries are in the kernel log:
 `journalctl -k -g JC-DENY`.
 
