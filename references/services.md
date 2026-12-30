@@ -16,7 +16,7 @@ Container names (for `restartable`, `REQUIRED_DBS`, monitors and `docker logs`);
 | documents | paperless, **paperless_db**, paperless_broker, paperless_gotenberg, paperless_tika; stirling-pdf |
 | links | karakeep-web-1, karakeep-chrome-1, karakeep-meilisearch-1 |
 | downloads, media | dl-aria2, dl-web, dl-bridge; jellyfin |
-| the rest | uptime-kuma, homepage, homepage-status, filebrowser, homeassistant, webtool, webtool-searxng, mailwatch, voice-bridge |
+| the rest | uptime-kuma, homepage, homepage-status, filebrowser, homeassistant, webtool, webtool-searxng, mailwatch, voice-bridge, windows, windows-screen |
 
 `restartable` (what the owner may restart from chat) never holds n8n or a database.
 
@@ -135,6 +135,144 @@ FileBrowser Quantum, the maintained successor of File Browser (archived on 2026-
   `/mnt/storage/backups:/files/backups:ro`, and the same for photos, documents and keys. They open and download; nothing
   in them can be changed or deleted from the page.
 - It stays without internet, and `jc-audit` keeps saying that it sees the whole disk: `audit.accept`, with the reason.
+
+## A Windows machine (Windows Server, 11 or 10)
+
+A real Windows to learn, test or film on: a whole virtual machine inside a container
+([dockur/windows](https://github.com/dockur/windows) downloads it from Microsoft and installs it by itself). There is no
+template: write the files below in `/opt/junkyard/windows` and fit them to what the owner wants.
+
+**First, does it fit?**
+- `ls /dev/kvm` must find it; if not, virtualization (Intel VT-x, AMD-V) is off in the BIOS.
+- While it runs it holds all of its memory: 4 GB, plus about 1 GB around it. Look at `free -m` before you promise it, and
+  leave it off when nobody uses it (`restart: "no"`).
+- Disk: a fresh Windows Server 2022 took 12 GB and grows with use, up to `DISK_SIZE`.
+- **Licence:** `2025`, `2022`, `2019` are Microsoft's evaluation of Windows Server, 180 days; `11e` and `10e` the
+  evaluation of the Enterprise edition, shorter. `11` and `10` are Pro and need the owner's own licence. Tell them that an
+  evaluation is for practice, not for a company's real work.
+
+**Ask one thing:** should other computers on the home network see it like a PC of its own (to join laptops to its
+domain, for example), or is it only for the owner? That decides between the two set-ups.
+
+**1. Only for the owner** (`compose.yml`; `WIN_PASSWORD` and `TZ` in `.env`):
+
+```yaml
+name: windows
+services:
+  windows:
+    image: dockurr/windows:6.06
+    container_name: windows
+    restart: "no"
+    environment:
+      VERSION: "2022"
+      USERNAME: owner
+      PASSWORD: ${WIN_PASSWORD:?}
+      TZ: ${TZ:?}                 # the owner's zone: Windows takes its clock from here
+      RAM_SIZE: 4G
+      CPU_CORES: "2"
+      DISK_SIZE: 64G
+    devices: [/dev/kvm, /dev/net/tun]
+    cap_add: [NET_ADMIN]
+    mem_limit: 5500m
+    ports: ["127.0.0.1:3389:3389"]
+    volumes: ["/mnt/storage/windows:/storage"]
+    networks:
+      windows: {ipv4_address: 172.30.119.2}
+    stop_grace_period: 2m         # time for Windows to shut down properly
+  screen:
+    image: nginxinc/nginx-unprivileged:1.30-alpine
+    container_name: windows-screen
+    restart: unless-stopped
+    ports: ["127.0.0.1:8006:8080"]
+    volumes: ["./screen.conf:/etc/nginx/conf.d/default.conf:ro"]
+    networks: [windows]
+    mem_limit: 32m
+networks:
+  windows:
+    driver_opts: {com.docker.network.bridge.name: br-windows}
+    ipam: {config: [{subnet: 172.30.119.0/24}]}
+```
+
+`screen.conf`. The screen refuses a request larger than 4 KB, and Cloudflare Access adds its sign-in token twice: the page
+opens and then says "Failed to connect to server". So only what the screen needs is passed on:
+
+```nginx
+server {
+    listen 8080;
+    location / {
+        proxy_pass http://172.30.119.2:8006;
+        proxy_http_version 1.1;
+        proxy_pass_request_headers off;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Origin $http_origin;
+        proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;
+        proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;
+        proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+}
+```
+
+**2. With its own address on the home network.** The same files, with these changes to the `windows` service. It needs
+Docker 28.1 or newer and a network cable (Wi-Fi cards refuse it):
+
+```yaml
+    environment:                  # added to the ones above
+      DHCP: "Y"
+      DEV: lan0
+      SAMBA: "N"
+    devices: [/dev/kvm, /dev/vhost-net]
+    device_cgroup_rules: ["c ${MACVTAP_MAJOR:?}:* rwm"]
+    networks:                     # and no "ports"
+      windows: {ipv4_address: 172.30.119.2, gw_priority: 1}
+      lan: {interface_name: lan0}
+networks:                         # next to "windows"
+  lan:
+    driver: macvlan
+    driver_opts: {parent: enp1s0} # the server's own card: ip route show default
+    enable_ipv4: false            # the container gets no address there, only Windows does
+```
+
+- `MACVTAP_MAJOR` is the number of one kind of device. The project's own guide allows `c *:*`, which is every device of the
+  server, its disks included. The number can change after a reboot, so write it again before each start:
+  ```
+  printf 'macvtap\nvhost_net\n' | sudo tee /etc/modules-load.d/windows.conf; sudo modprobe -a macvtap vhost_net
+  sudo sed -i '/^MACVTAP_MAJOR=/d' .env
+  echo "MACVTAP_MAJOR=$(awk '$2=="macvtap"{print $1}' /proc/devices)" | sudo tee -a .env
+  ```
+- **`jc-guard` and `jc-audit` do not cover this Windows:** it is on the home network like any laptop, and reaches what a
+  laptop reaches. Say so to the owner.
+- The server itself cannot reach it (that is how macvtap works); every other device can.
+- As a domain controller it needs a fixed address, and the laptops use that address as their DNS. **Never** give it the
+  DHCP role on the home network: it would fight the router and take the house offline. Not for a company's real domain.
+
+**Then, for both:**
+- Password: `echo "WIN_PASSWORD=Jc-$(openssl rand -hex 10)"` into `.env` (mode 600). Windows Server can refuse one made of
+  small letters and digits only.
+- **The screen has no password.** Whoever reaches port 8006 is sitting at the machine, so it is never published on the
+  home network: `windows.DOMAIN` → `127.0.0.1:8006`, behind Access. Without a public name:
+  `ssh -L 8006:127.0.0.1:8006 <server>`, then `http://localhost:8006`.
+- `docker compose up -d`, and watch the installation on the screen: the download (6 GB for Server 2022), then, on an SSD, about a
+  quarter of an hour. Nobody has to click anything.
+- For daily use Remote Desktop is much smoother than the screen: to its own address (set-up 2), or to `localhost:3390`
+  after `ssh -L 3390:127.0.0.1:3389 <server>` (set-up 1).
+- Start the 180 days, in Windows, as administrator: `slmgr /ato`, then `slmgr /dli` must say `Licensed` and the days left.
+  Error `0xC004E028` means that Windows is already doing it by itself: wait a minute and look at `/dli`.
+- Backups: its disk is one file of many GB that changes all the time. On `/mnt/storage/windows` neither the nightly copy
+  nor the system image takes it. On the system disk (faster, if that is the SSD) both do: add the folder to `EXCLUDE` in
+  `backup.conf`, and to `SKIP` in `jc-snapshot`. Tell the owner that the machine is not backed up.
+- Off: `docker compose stop windows`. Its files stay; to remove it for good, `docker compose down` and, with the owner's
+  yes, delete `/mnt/storage/windows`.
+- Check: `slmgr /dli` as above; the clock in Windows shows the owner's time after a second start (hours wrong = `TZ`, and a
+  domain refuses such a machine); the screen opens **from a phone on mobile data**, not only at home;
+  `curl -m 5 http://<server's address>:8006` from another PC gets no answer.
+
+Set-up 2 is the one that runs on the server this skill comes from, with Windows Server 2022. Set-up 1 is the project's
+normal way with the same protection around it, and has not been run there.
 
 ## Staging for their projects (`staging`)
 

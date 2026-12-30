@@ -75,6 +75,7 @@ junk. This repository is that server's code and know-how, generalized and tested
 | Smart home (Home Assistant) | vendor apps |
 | File manager (FileBrowser Quantum) | Dropbox |
 | Staging for your own projects | a paid VPS |
+| A Windows machine to learn and test on (Windows Server, 11, 10) | a spare PC, VMware |
 
 ## The assistant
 

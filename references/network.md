@@ -26,6 +26,7 @@ the router, and the ports behind Cloudflare Access without its login.
 | voice | 172.30.115.0/24 | br-voice | calls | internet only (and n8n through n8n-public) |
 | homepage | 172.30.116.0/24 | br-homepage | dashboard (.10) | internet; the status dots in `guard.allow` |
 | files | 172.30.118.0/24 | br-files | file manager | nothing, not even the internet |
+| windows | 172.30.119.0/24 | br-windows | a Windows machine and its screen | internet only; with its own address on the home network, the guard does not cover it (`services.md`) |
 | paperless (internal) | 172.30.117.0/24 | br-paperless | Paperless, its database, Gotenberg, Tika | nothing |
 
 The compose templates fix these. The services on `assistant` call each other by name (`http://n8n:5678`,
@@ -122,5 +123,6 @@ a service open to the internet there.
 | 8787 | web tool | 172.17.0.1 |
 | 8123 | Home Assistant (host network) | its own setting; ufw allows the LAN only |
 | 8080 | File manager | 127.0.0.1 |
+| 8006 / 3389 | Windows: its screen / Remote Desktop | 127.0.0.1 |
 
 Before creating networks, check nothing else uses these subnets: `docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}}{{end}}'`.

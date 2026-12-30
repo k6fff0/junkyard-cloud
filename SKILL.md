@@ -1,6 +1,6 @@
 ---
 name: junkyard-cloud
-description: Build a secure self-hosted home server (homelab) on an old PC, on the owner's own domain through Cloudflare Tunnel and Access, with nightly and off-site backups, monitoring, a dashboard, optional self-hosted services (photos, passwords, documents archive, media, downloads, saved links, smart home, file browser, staging for the owner's projects), and a personal AI assistant on WhatsApp or Telegram that saves documents, converts files, downloads videos, reminds and calls the owner. Use when someone wants a home server, homelab, self-hosted cloud, or a WhatsApp/Telegram assistant running on their own machine, or wants to add a service or the assistant to a server built with this skill, check its security, update it, or remove it.
+description: Build a secure self-hosted home server (homelab) on an old PC, on the owner's own domain through Cloudflare Tunnel and Access, with nightly and off-site backups, monitoring, a dashboard, optional self-hosted services (photos, passwords, documents archive, media, downloads, saved links, smart home, file browser, staging for the owner's projects, a Windows virtual machine), and a personal AI assistant on WhatsApp or Telegram that saves documents, converts files, downloads videos, reminds and calls the owner. Use when someone wants a home server, homelab, self-hosted cloud, or a WhatsApp/Telegram assistant running on their own machine, or wants to add a service or the assistant to a server built with this skill, check its security, update it, or remove it.
 ---
 
 # Junkyard Cloud
@@ -92,6 +92,7 @@ Services (each is optional):
 | Smart home (Home Assistant) | vendor apps | `templates/compose/homeassistant` |
 | File manager (FileBrowser Quantum) | Dropbox | `templates/compose/filebrowser` |
 | Staging for their own projects | a paid VPS | `templates/compose/staging` |
+| A Windows machine to learn and test on (Server, 11, 10; needs 5 GB of free memory) | a spare PC, VMware | no template: the steps are in `references/services.md` |
 
 What the assistant can do (each is a module; the ones that need a service install it):
 
